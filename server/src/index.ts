@@ -23,6 +23,7 @@ import { packsRouter, reloadPacks } from './packs.js';
 import { getProjectRow, previewRouter, projectsRouter, purgeTrash } from './projects.js';
 import { releasesAgentRouter, releasesRouter } from './releases.js';
 import { runToolRouter } from './runtool.js';
+import { signingAgentRouter, signingRouter } from './signing.js';
 import { dawRouter } from './daw.js';
 import { model3dRouter } from './model3d.js';
 import { maybeAutoInstallSdk, sdkRouter, sdkStatus } from './sdk.js';
@@ -128,6 +129,7 @@ async function main(): Promise<void> {
   api.use(skillsAgentRouter);
   api.use(releasesAgentRouter);
   api.use(wordpressAgentRouter);
+  api.use(signingAgentRouter);
   api.use(csrfGuard);
   api.use(attachUser);
   api.use(rememberOrigin);
@@ -142,6 +144,7 @@ async function main(): Promise<void> {
   api.use(libraryRouter);
   api.use(packsRouter);
   api.use(runToolRouter);
+  api.use(signingRouter);
   api.use(dawRouter);
   api.use(model3dRouter);
   api.get('/stats', async (req, res) => {

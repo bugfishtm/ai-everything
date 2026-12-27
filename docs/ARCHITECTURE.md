@@ -232,6 +232,14 @@ git), and the user's own code in `plugins/<slug>/` and `themes/<slug>/` (in git,
   an external server needs `WORDPRESS_DB_ADMIN_*`), writes `wp-config.php` (the site's URL follows
   the request's host; `DISABLE_WP_CRON`; `FS_METHOD direct`; the sign-in secret) and a must-use
   plugin, then `wp core install` (the admin password goes over stdin, never the command line).
+* **PHP versions** (`server/src/php.ts`): the image holds several PHP builds side by side
+  (`PHP_VERSIONS`, packages.sury.org), found at start by asking each `php-fpm<version>` for its
+  version. `wordpress_sites.php_version` holds the choice of a project; if that version is not in
+  the image any more, the next higher one runs and the tab says so. `/data/wordpress/php/<project>/php`
+  is a link to the matching CLI: it comes first in the `PATH` of the project's sessions, so WP-CLI
+  (`#!/usr/bin/env php`), `php` in the terminal and the AI use the site's version. A switch stops
+  only this site's PHP-FPM, starts the new one and loads WordPress once with all plugins to report
+  code that does not run there. The support dates shown to users are a table in `php.ts`.
 * **PHP**: one PHP-FPM master per site, started by the Studio as root with a generated config
   (`/data/wordpress/<id>/fpm.conf`): the pool runs as the owner's sandbox user (`user =`), `pm =
   ondemand`, a Unix socket in a root-owned folder (0600 — a user can neither connect to another
@@ -251,6 +259,39 @@ git), and the user's own code in `plugins/<slug>/` and `themes/<slug>/` (in git,
 * **Website**: the installation creates the project's `sites` row in mode `wordpress` — slug,
   domains, certificates and the Website tab are the same as for published websites; publishing is
   refused. Removing WordPress drops the database, the runtime folder, the website and `wordpress/`.
+
+## App signing (`server/src/signing.ts`)
+
+Users store the keys of their apps (table `signing_keys`): an Android keystore or a Windows code
+signing certificate. At upload `keytool` (or `openssl` for files without a password) moves the key
+into a PKCS#12 file with a random password; file and password are stored encrypted with `APP_SECRET`,
+the user's own password is not kept.
+
+* **The key stays out of the sandbox.** Everything that runs for a user — AI, build tools, downloaded
+  code — shares their Linux account, so a key in a project could be taken away. Instead a file is
+  read as the user, copied into a private temporary folder, signed by processes of an account that
+  does nothing else (uid 65533, no privileges, one job at a time, none of the server's environment)
+  and written back as the user. Passwords go through the environment or a file in that folder,
+  never through arguments.
+* **How**: APK — `zipalign` + `apksigner` of the installed Android SDK, else Debian's; the signature is
+  verified against the stored fingerprint. AAB — old signatures are removed, then `jarsigner`.
+  EXE/DLL/MSI — `osslsigncode` with an RFC 3161 timestamp (`SIGN_TIMESTAMP_URL`).
+* **When**: `POST /projects/:id/sign` (file tree), `studio sign` (`/agent/sign`), and after every AI
+  turn (`hooks.onTurnFinished`) for apps in `exports/` that are unsigned or carry Android's debug
+  certificate. Files signed by somebody else are left alone; a file that changes while it is signed
+  is never replaced. `settings.signingKey` of a project: `auto` (default key), a key id, or `off`.
+
+## Terminals on touch screens (`web/src/termInput.ts`, `components/TermKeys.tsx`)
+
+On-screen keyboards send no usable key events: they rewrite the word in the focused field while it is
+being typed. xterm.js waits for the end of such a composition — which made typing lag and Backspace
+unreliable. On devices with a touch screen the terminal therefore has an input field of its own: every
+change of it is compared with the last state and sent at once as text and deletions. A key bar adds
+Esc, Tab, arrows, Ctrl, Alt and more. The server collects output for 12 ms before it is sent and
+compresses larger messages.
+
+`web/src/viewport.ts` keeps the layout inside the visible area (`--app-h`, `--app-top`) when the
+keyboard covers a part of the page, and sets `html.kb-open`.
 
 ## Versioning (`server/src/releases.ts`)
 

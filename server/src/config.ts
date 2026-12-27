@@ -31,7 +31,7 @@ const homesDir = str('HOMES_DIR', path.join(dataDir, 'home'));
 
 export const config = {
   appName: str('APP_NAME', 'Everything Studio'),
-  version: '1.4.0',
+  version: '1.6.0',
   port: int('PORT', 8080),
   host: str('HOST', '0.0.0.0'),
   /** Optional public URL (https://studio.example.com). Used for Origin checks behind proxies. */
@@ -121,6 +121,8 @@ export const config = {
   wordpress: {
     enabled: bool('WORDPRESS_ENABLED', true),
     maxPerUser: int('MAX_WORDPRESS_PER_USER', 5),
+    /** PHP version of new sites, e.g. 8.4 — admins change it on the website (Admin → WordPress) */
+    phpVersion: str('WORDPRESS_PHP_VERSION', '').trim(),
     /** PHP memory_limit of a site */
     memoryMb: int('WORDPRESS_MEMORY_MB', 256),
     /** PHP worker processes a site may use at the same time */
@@ -207,6 +209,13 @@ export const config = {
     trashDays: int('TRASH_DAYS', 7),
     /** largest exports/ folder that is kept with a release (releases.ts) */
     releaseExportsMb: int('RELEASE_EXPORTS_MB', 1024),
+  },
+  /** app signing (signing.ts) */
+  signing: {
+    /** largest .apk, .aab, .exe … that is signed */
+    limitMb: int('SIGN_LIMIT_MB', 1024),
+    /** RFC 3161 time server for Windows signatures (it only gets a hash); "off" = sign without a timestamp */
+    timestampUrl: /^https?:\/\//.test(str('SIGN_TIMESTAMP_URL')) ? str('SIGN_TIMESTAMP_URL') : str('SIGN_TIMESTAMP_URL') ? '' : 'http://timestamp.digicert.com',
   },
   defaultPermissionMode: str('DEFAULT_PERMISSION_MODE', 'bypass') as PermissionMode,
   defaultModel: str('DEFAULT_MODEL', ''),

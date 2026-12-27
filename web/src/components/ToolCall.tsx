@@ -143,7 +143,11 @@ export function ToolCall({
         </span>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </div>
-      {isImageRead && !open && <img className="tool-img" style={{ margin: '0 12px 10px', maxHeight: 220 }} src={rawUrl(projectId, relPath)} alt={relPath} />}
+      {isImageRead && !open && !result?.isError && (
+        <button type="button" className="tool-img" style={{ margin: '0 12px 10px' }} data-lightbox={rawUrl(projectId, relPath)} data-name={relPath} title="Click to enlarge">
+          <img style={{ maxHeight: 220 }} src={rawUrl(projectId, relPath)} alt={relPath} loading="lazy" />
+        </button>
+      )}
       {open && (
         <div className="tool-body">
           {block.name === 'Bash' && (
@@ -169,7 +173,11 @@ export function ToolCall({
               ))}
             </>
           )}
-          {isImageRead && <img className="tool-img" src={rawUrl(projectId, relPath)} alt={relPath} />}
+          {isImageRead && !result?.isError && (
+            <button type="button" className="tool-img" data-lightbox={rawUrl(projectId, relPath)} data-name={relPath} title="Click to enlarge">
+              <img src={rawUrl(projectId, relPath)} alt={relPath} loading="lazy" />
+            </button>
+          )}
           {!['Bash', 'Write', 'Edit', 'MultiEdit', 'Read'].includes(block.name) && (
             <>
               <div className="lbl">input</div>

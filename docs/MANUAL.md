@@ -373,6 +373,16 @@ question about the chat without adding it to the conversation and without interr
 turn. Claude answers in a separate, throwaway session from a summary of the chat (and may read
 project files, but changes nothing); the side conversation stays in your browser tab.
 
+**Pictures in the chat.** Pictures the AI shows or names (`exports/cover.png`), the ones you attach
+and the ones it looks at open full size with a click or tap: zoom with the wheel, two fingers or a
+double click, go through all pictures of the chat with the arrow keys or by swiping, download them.
+
+**On a phone or tablet.** Everything works in the browser of a phone. The terminals (Claude terminal,
+Shell) have a **key bar** there: Esc, Tab, Shift+Tab, arrows, Backspace, Ctrl and Alt (tap once for the
+next key, twice to lock), `^C`, and under **⋯** paste, copy, page keys, symbols and the text size. Swipe
+to scroll, hold a finger on the text to select and copy it. The keyboard button in the terminal's
+title bar shows or hides the key bar, also on a computer.
+
 ## Skills and instructions — teach the AI how you work
 
 - **Skills** are know-how for recurring tasks: a name, one sentence on *when to use it* and the
@@ -478,16 +488,45 @@ A project of the **WordPress** area is a real WordPress site, hosted by the Stud
   it writes the code, activates it, looks at the result in the headless browser, reads the PHP
   log, and exports an **installable zip** (`exports/<name>-<version>.zip`) for any WordPress.
   WP-CLI is there for you and the AI (`cd wordpress && wp …`).
+- **Choose the PHP version** — 8.2, 8.3, 8.4 or 8.5, per project: when you set the site up, later
+  under **WordPress → Tools**, or with `studio wp php 8.4`. Pick what your live server runs. The
+  site, `wp` and `php` in the project's terminal always use the same version, and switching restarts
+  only this site; if a plugin does not run in the new version, the Studio tells you which one.
+  Sites from before this choice existed stay on 8.2 until you change them, and the tab says when a version
+  gets no more security updates. The default for new sites is set by an admin (Admin page).
 - **How it runs**: each site has its own PHP-FPM that starts with the first visitor and stops
   when nobody visits (`WORDPRESS_IDLE_MINUTES`); requests arrive on the website ports and are
   handed to PHP over FastCGI, static files are sent by the Studio. Scheduled tasks (wp-cron)
   are run by the Studio. E-mail needs an SMTP plugin (there is no mail server in the image).
 
 Settings: `WORDPRESS_ENABLED`, `MAX_WORDPRESS_PER_USER` (5), `WORDPRESS_MEMORY_MB` (256),
-`WORDPRESS_MAX_WORKERS` (6), `WORDPRESS_UPLOAD_MB` (64), `WORDPRESS_PHP_HARDENING`. PHP and WP-CLI
-are part of the image (`INSTALL_WORDPRESS=true`); WordPress itself is not — it is downloaded when
+`WORDPRESS_MAX_WORKERS` (6), `WORDPRESS_UPLOAD_MB` (64), `WORDPRESS_PHP_HARDENING`,
+`WORDPRESS_PHP_VERSION` (8.4, for new sites). PHP and WP-CLI are part of the image
+(`INSTALL_WORDPRESS=true`, versions: `PHP_VERSIONS="8.2 8.3 8.4 8.5"`); WordPress itself is not — it is downloaded when
 a site is set up. With an external database server (`MYSQL_HOST`) WordPress needs an account that
 may create databases (`WORDPRESS_DB_ADMIN_USER`, `WORDPRESS_DB_ADMIN_PASSWORD`).
+
+## Signing your apps — Android and Windows
+
+Under **Account & AI → App signing keys** everybody can add the keys of their own apps:
+
+- **Android**: your keystore (`.jks`, `.keystore`, `.p12`) — for `.apk` and `.aab`.
+- **Windows**: your code signing certificate with its key (`.pfx`, `.p12`) — for `.exe`, `.dll`, `.msi`.
+
+Enter the password of the file if it has one, and the password of the key only if it differs. From
+then on the Studio signs what your projects build: the AI builds release versions and signs them, and
+apps in `exports/` that are still unsigned (or carry Android's debug key) are signed after each AI
+turn. By hand: **Sign** in the menu of a file, or `studio sign exports/app.apk`. With several keys
+one is the default; a project can use another one, or none (project settings → *Sign apps with*).
+
+The key is stored encrypted and never enters your projects: neither the AI nor a build tool can read
+it, but everything that runs in your projects can have files signed with it. It cannot be downloaded
+again, so **keep your own copy** — without it an Android app can never be updated. No keystore yet?
+On your own computer, with Java installed (not in a project — its history keeps every file):
+`keytool -genkeypair -v -keystore release.jks -alias release -keyalg RSA -keysize 4096 -validity 10000`.
+
+A self-signed Windows certificate does not stop SmartScreen warnings; that takes one from a
+certificate authority. Settings: `SIGN_LIMIT_MB` (1024), `SIGN_TIMESTAMP_URL`.
 
 ## Android SDK — newest version, license accepted by you
 
@@ -581,6 +620,9 @@ version and has an update button.
 - Other AIs (ACP agents) run exactly like Claude: as the user's sandbox account in the project,
   without Studio secrets; each gets only that user's keys it can use. Their own sandboxes are off
   (containers lack the kernel features) — the Linux account is the boundary, as for Claude.
+- App signing keys are stored encrypted (`APP_SECRET`) and used outside of the users' sandboxes by an
+  account of its own; no process of a user, AI included, can read them. Windows signatures ask a
+  public time server for a timestamp — it gets a hash and the server's address, never the file.
 - WordPress sites: the PHP of a site runs as its owner's sandbox account, started by a
   root-owned PHP-FPM master on a socket only the Studio can reach; it is confined to the project
   folder (`open_basedir`) and has no shell functions, uploads and caches never execute PHP, and

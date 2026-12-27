@@ -81,8 +81,38 @@ export interface ProjectSettings {
   effort?: string;
   permissionMode: PermissionMode;
   previewPath?: string;
+  /** what apps are signed with: the user's default key, nothing, or one key */
+  signingKey?: 'auto' | 'off' | number;
   pinned?: boolean;
   archived?: boolean;
+}
+/** A key this user's apps are signed with (Account page). The key itself never leaves the server. */
+export interface SigningKey {
+  id: number;
+  name: string;
+  platform: 'android' | 'windows';
+  alias: string | null;
+  subject: string;
+  issuer: string;
+  selfSigned: boolean;
+  sha256: string;
+  sha1: string;
+  notBefore: string;
+  notAfter: string;
+  expired: boolean;
+  isDefault: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+export interface SigningKeys {
+  keys: SigningKey[];
+  tools: { apk: boolean; aab: boolean; windows: boolean };
+  max: number;
+}
+export interface SignResult {
+  path: string;
+  key: { id: number; name: string; sha256: string };
+  notes: string[];
 }
 export interface Project {
   id: number;
@@ -129,6 +159,21 @@ export interface ReleasesData {
 }
 
 // ---- WordPress ------------------------------------------------------------------------------------
+/** whether this PHP version still gets security updates: yes · ends within months · not any more */
+export type PhpSupport = 'ok' | 'soon' | 'ended' | 'unknown';
+export interface PhpChoice {
+  /** "8.4" */
+  version: string;
+  /** "8.4.29" */
+  full: string;
+  securityUntil: string | null;
+  support: PhpSupport;
+}
+export interface PhpVersions {
+  versions: PhpChoice[];
+  /** version of new sites */
+  default: string;
+}
 export interface WordPressInfo {
   id: number;
   projectId: number;
@@ -138,7 +183,14 @@ export interface WordPressInfo {
   message: string | null;
   error: string | null;
   version: string | null;
+  /** what the site's PHP reports, "8.4.29" */
   phpVersion: string;
+  /** the version chosen for the project, "8.4" */
+  phpChosen: string;
+  /** the chosen version is not installed on this Studio — phpVersion stands in */
+  phpMissing: boolean;
+  phpSupport: PhpSupport;
+  phpSecurityUntil: string | null;
   title: string;
   locale: string;
   adminUser: string;
@@ -190,6 +242,7 @@ export interface WordPressStatus {
   site: Site | null;
   modules: WpModule[];
   templates: Record<WpModuleKind, WpTemplate[]>;
+  php: PhpVersions;
   limits: { uploadMb: number; memoryMb: number; hardened: boolean };
   baseDomain: string | null;
 }

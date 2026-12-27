@@ -3,6 +3,7 @@
 import {
   Blocks,
   Bug,
+  Cpu,
   Database,
   Download,
   ExternalLink,
@@ -21,7 +22,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, downloadUrl, errMsg, type Project, type WordPressStatus, type WpExtension, type WpModule, type WpModuleKind, type WpSearchResult } from '../api';
+import { api, downloadUrl, errMsg, type PhpChoice, type Project, type WordPressInfo, type WordPressStatus, type WpExtension, type WpModule, type WpModuleKind, type WpSearchResult } from '../api';
 import { useStudio } from '../store';
 import { cls, formatBytes } from '../util';
 import { socket } from '../ws';
@@ -46,6 +47,15 @@ const LOCALES: [string, string][] = [
 
 type Tab = 'modules' | 'plugin' | 'theme' | 'tools';
 
+const longDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+
+/** "8.4 — security updates until 2028", for the pickers */
+export function phpLabel(v: PhpChoice): string {
+  if (!v.securityUntil) return v.version;
+  if (v.support === 'ended') return `${v.version} — no security updates any more`;
+  return v.support === 'soon' ? `${v.version} — security updates end ${longDate(v.securityUntil)}` : `${v.version} — security updates until ${v.securityUntil.slice(0, 4)}`;
+}
+
 const slugify = (s: string) =>
   s
     .toLowerCase()
@@ -64,7 +74,7 @@ export function WordPressPanel({ project, onOpenFile }: { project: Project; onOp
   const [busy, setBusy] = useState('');
   const [secret, setSecret] = useState<{ user: string; password: string } | null>(null);
   const [creating, setCreating] = useState<WpModuleKind | null>(null);
-  const [form, setForm] = useState({ title: project.name, adminUser: user?.username ?? 'admin', adminEmail: user?.email ?? '', adminPassword: '', locale: 'en_US' });
+  const [form, setForm] = useState({ title: project.name, adminUser: user?.username ?? 'admin', adminEmail: user?.email ?? '', adminPassword: '', locale: 'en_US', phpVersion: '' });
   const [confirmRemove, setConfirmRemove] = useState(false);
   const jobRef = useRef<HTMLPreElement>(null);
 
@@ -124,9 +134,17 @@ export function WordPressPanel({ project, onOpenFile }: { project: Project; onOp
   const install = () =>
     act('install', async () => {
       const r = await api<{ adminPassword: string | null; adminUser: string }>(`/projects/${project.id}/wordpress/install`, {
-        body: { ...form, adminPassword: form.adminPassword || undefined },
+        body: { ...form, adminPassword: form.adminPassword || undefined, phpVersion: form.phpVersion || undefined },
       });
       if (r.adminPassword) setSecret({ user: r.adminUser, password: r.adminPassword });
+    });
+
+  /** only this site's PHP restarts; the answer says when a plugin does not get along with the version */
+  const setPhp = (version: string) =>
+    act('php', async () => {
+      const r = await api<{ wordpress: WordPressInfo; warning: string | null }>(`/projects/${project.id}/wordpress/php`, { body: { version } });
+      if (r.warning) ui.toast(r.warning, 'error');
+      else ui.toast(`This site runs on PHP ${r.wordpress.phpVersion} now`);
     });
 
   const openAdmin = (to?: string) =>
@@ -259,6 +277,16 @@ export function WordPressPanel({ project, onOpenFile }: { project: Project; onOp
                     ))}
                   </select>
                 </div>
+                <div className="field" style={{ marginTop: 0, width: 260 }}>
+                  <label className="label">PHP version</label>
+                  <select className="select" value={form.phpVersion || wp?.phpChosen || data.php.default} onChange={(e) => setForm({ ...form, phpVersion: e.target.value })}>
+                    {data.php.versions.map((v) => (
+                      <option key={v.version} value={v.version}>
+                        {phpLabel(v)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div className="row wrap" style={{ gap: 12, alignItems: 'flex-start' }}>
                 <div className="field grow" style={{ marginTop: 0, minWidth: 160 }}>
@@ -352,6 +380,7 @@ export function WordPressPanel({ project, onOpenFile }: { project: Project; onOp
                 </div>
               )}
               {wp.message && <div className="notice error">{wp.message}</div>}
+              <PhpNotice wp={wp} versions={data.php.versions} onOpen={tab === 'tools' ? undefined : () => setTab('tools')} />
               <div className="row wrap" style={{ gap: 8 }}>
                 {site && wp.desired === 'running' && (
                   <a className="btn primary sm" href={site.addresses.primary} target="_blank" rel="noreferrer">
@@ -424,7 +453,7 @@ export function WordPressPanel({ project, onOpenFile }: { project: Project; onOp
                 />
               )}
               {tab === 'tools' && (
-                <Tools project={project} data={data} busy={busy} act={act} onSecret={setSecret} onRemove={() => setConfirmRemove(true)} />
+                <Tools project={project} data={data} busy={busy} act={act} onPhp={setPhp} onSecret={setSecret} onRemove={() => setConfirmRemove(true)} />
               )}
             </div>
           </div>
@@ -469,6 +498,24 @@ export function WordPressPanel({ project, onOpenFile }: { project: Project; onOp
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** Says when the site's PHP version gets (or soon gets) no security updates any more. */
+function PhpNotice({ wp, versions, onOpen }: { wp: WordPressInfo; versions: PhpChoice[]; onOpen?: () => void }) {
+  if (!wp.phpMissing && wp.phpSupport !== 'ended' && wp.phpSupport !== 'soon') return null;
+  const newer = versions.some((v) => v.support === 'ok');
+  return (
+    <div className={cls('notice', wp.phpSupport === 'ended' ? 'error' : 'warn')}>
+      {wp.phpMissing && (
+        <>
+          PHP {wp.phpChosen}, chosen for this site, is not installed on this Studio — it runs on {wp.phpVersion} instead.{' '}
+        </>
+      )}
+      {wp.phpSupport === 'ended' && <>PHP {wp.phpVersion} has had no security updates since {longDate(wp.phpSecurityUntil!)}. </>}
+      {wp.phpSupport === 'soon' && <>Security updates for PHP {wp.phpVersion} end on {longDate(wp.phpSecurityUntil!)}. </>}
+      {newer && (onOpen ? <a href="#php" onClick={(e) => (e.preventDefault(), onOpen())}>Choose a newer version</a> : 'Choose a newer version below.')}
     </div>
   );
 }
@@ -681,6 +728,7 @@ function Tools({
   data,
   busy,
   act,
+  onPhp,
   onSecret,
   onRemove,
 }: {
@@ -688,6 +736,7 @@ function Tools({
   data: WordPressStatus;
   busy: string;
   act: (key: string, fn: () => Promise<unknown>, done?: string) => Promise<void>;
+  onPhp: (version: string) => Promise<void>;
   onSecret: (s: { user: string; password: string }) => void;
   onRemove: () => void;
 }) {
@@ -746,6 +795,28 @@ function Tools({
                 {busy === 'update' ? <Spinner size={13} /> : <Download size={13} />} Update to {update}
               </button>
             )}
+          </div>
+        </div>
+        <div className="wp-item">
+          <Cpu size={18} style={{ flex: 'none', marginTop: 2 }} />
+          <div className="grow">
+            <label htmlFor="wp-php">
+              <b>PHP version</b>
+            </label>
+            <div className="muted small">
+              Runs PHP {wp.phpVersion}. The site, WP-CLI and <code className="code-inline">php</code> in this project use the same version. Pick what your live server has — only this site restarts.
+            </div>
+            <div className="row" style={{ gap: 8, marginTop: 8 }}>
+              <select id="wp-php" className="select" value={wp.phpChosen} disabled={!!busy} onChange={(e) => void onPhp(e.target.value)}>
+                {wp.phpMissing && <option value={wp.phpChosen}>{wp.phpChosen} — not installed</option>}
+                {data.php.versions.map((v) => (
+                  <option key={v.version} value={v.version}>
+                    {phpLabel(v)}
+                  </option>
+                ))}
+              </select>
+              {busy === 'php' && <Spinner size={14} />}
+            </div>
           </div>
         </div>
         <div className="wp-item">

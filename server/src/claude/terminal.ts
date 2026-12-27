@@ -29,6 +29,8 @@ import { buildProjectPrompt, permissionArgs, writeMcpConfig } from './prompt.js'
 
 type Kind = 'claude' | 'shell' | 'login';
 const BUFFER_MAX = 400_000;
+/** output that arrives within this time goes to the browser in one message */
+const FLUSH_MS = 12;
 
 interface TermSession {
   key: string;
@@ -39,6 +41,8 @@ interface TermSession {
   pty: IPty;
   buffer: string;
   clients: Map<WsClient, string>;
+  /** sends the output collected so far */
+  flush: () => void;
   idleTimer?: NodeJS.Timeout;
   token?: string;
   mcpFile?: string;
@@ -136,7 +140,7 @@ async function createSession(c: WsClient, key: string, kind: Kind, msg: Record<s
     const pty = await loadPty();
     const [file, fargs] = userCommand(su, cmd, args);
     const p = pty.spawn(file, fargs, { name: 'xterm-256color', cols, rows, cwd, env: cleanEnv(env) });
-    const s: TermSession = { key, kind, user, su, project, pty: p, buffer: '', clients: new Map(), token, exited: false, title, provider };
+    const s: TermSession = { key, kind, user, su, project, pty: p, buffer: '', clients: new Map(), flush: () => {}, token, exited: false, title, provider };
     sessions.set(key, s);
     wire(s);
     return s;
@@ -196,7 +200,7 @@ async function createSession(c: WsClient, key: string, kind: Kind, msg: Record<s
   const pty = await loadPty();
   const [file, fargs] = userCommand(su, cmd, args);
   const p = pty.spawn(file, fargs, { name: 'xterm-256color', cols, rows, cwd, env: cleanEnv(env) });
-  const s: TermSession = { key, kind, user, su, project, pty: p, buffer: '', clients: new Map(), token, mcpFile, exited: false, title, provider: CLAUDE_ID };
+  const s: TermSession = { key, kind, user, su, project, pty: p, buffer: '', clients: new Map(), flush: () => {}, token, mcpFile, exited: false, title, provider: CLAUDE_ID };
   sessions.set(key, s);
   wire(s);
   return s;
@@ -204,13 +208,34 @@ async function createSession(c: WsClient, key: string, kind: Kind, msg: Record<s
 
 function wire(s: TermSession): void {
   const p = s.pty;
+  // An interactive AI redraws its screen in many small pieces. One message each is what makes typing
+  // lag on a phone: the first piece (the echo of a key) goes out at once, the rest of a burst together.
+  let pending = '';
+  let timer: NodeJS.Timeout | undefined;
+  let last = 0;
+  s.flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!pending) return;
+    const data = pending;
+    pending = '';
+    last = Date.now();
+    for (const [client, id] of s.clients) send(client, { t: 'term.out', id, data });
+  };
   p.onData((d) => {
     s.buffer += d;
-    if (s.buffer.length > BUFFER_MAX) s.buffer = s.buffer.slice(-BUFFER_MAX);
-    for (const [client, id] of s.clients) send(client, { t: 'term.out', id, data: d });
+    // cut rarely (it copies the whole buffer) and at a line end, not inside an escape sequence
+    if (s.buffer.length > BUFFER_MAX * 1.25) {
+      const cut = s.buffer.length - BUFFER_MAX;
+      const nl = s.buffer.indexOf('\n', cut);
+      s.buffer = s.buffer.slice(nl >= 0 && nl < cut + 4000 ? nl + 1 : cut);
+    }
+    pending += d;
+    timer ??= setTimeout(s.flush, Math.max(0, last + FLUSH_MS - Date.now()));
   });
   p.onExit(({ exitCode }) => {
     s.exited = true;
+    s.flush();
     for (const [client, id] of s.clients) send(client, { t: 'term.exit', id, code: exitCode });
     void cleanup(s);
   });
@@ -252,6 +277,8 @@ function kill(s: TermSession): void {
 }
 
 function attach(s: TermSession, c: WsClient, id: string): void {
+  // what is still waiting is part of the buffer, too — the new viewer must not get it twice
+  s.flush();
   s.clients.set(c, id);
   if (s.idleTimer) {
     clearTimeout(s.idleTimer);

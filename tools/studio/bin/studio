@@ -76,6 +76,9 @@ const HELP = `studio — Everything Studio: library, packs, skills, servers, web
   studio wp log [--tail N]                       PHP error log of the site
   studio wp login-url [--to /wp-admin/…]         one-time address that opens the admin area signed in
   studio wp restart                              restart the site's PHP
+  studio wp php [version]                        installed PHP versions · switch the site, e.g. studio wp php 8.5
+  studio sign                                    the user's signing keys for this project
+  studio sign <file.apk|.aab|.exe|.dll|.msi> [--out <file>] [--key "Name"]   sign an app with the user's key
   studio whoami
   studio tools
 
@@ -424,6 +427,21 @@ async function releaseCommand(sub, rest, opts, out) {
   );
 }
 
+const PHP_SUPPORT = (state, until) =>
+  state === 'ended' ? `NO security updates since ${until}` : state === 'soon' ? `security updates end on ${until}` : until ? `security updates until ${until}` : '';
+
+function phpLines(r) {
+  const w = r.wordpress;
+  const lines = [];
+  for (const v of r.php.versions) {
+    const marks = [w && w.phpChosen === v.version ? 'this project' : '', r.php.default === v.version ? 'default for new sites' : ''].filter(Boolean).join(', ');
+    lines.push(`${w && w.phpChosen === v.version ? '*' : ' '} ${v.version.padEnd(5)} ${v.full.padEnd(9)} ${PHP_SUPPORT(v.support, v.securityUntil)}${marks ? `  (${marks})` : ''}`);
+  }
+  if (w && w.phpMissing) lines.push(`PHP ${w.phpChosen}, chosen for this project, is not installed on this Studio — it runs on ${w.phpVersion}.`);
+  lines.push('Switch this project: studio wp php <version>');
+  return lines.join('\n');
+}
+
 function wpLines(r) {
   if (!r.available) return `WordPress is not available on this Studio: ${r.reason}`;
   const w = r.wordpress;
@@ -433,6 +451,8 @@ function wpLines(r) {
   else if (w.state === 'error') lines.push(`The installation failed: ${w.error}`);
   else {
     lines.push(`WordPress ${w.version || ''} — ${w.desired === 'running' ? 'online' : 'switched off'} (PHP ${w.phpVersion}${w.php === 'running' ? ', running' : ', starts with the next request'})`);
+    if (w.phpMissing) lines.push(`PHP ${w.phpChosen}, chosen for this project, is not installed on this Studio — ${w.phpVersion} stands in (studio wp php).`);
+    if (w.phpSupport === 'ended' || w.phpSupport === 'soon') lines.push(`PHP ${w.phpVersion}: ${PHP_SUPPORT(w.phpSupport, w.phpSecurityUntil)} — newer versions: studio wp php`);
     if (r.site) {
       lines.push(`Address: ${r.site.addresses.primary}`);
       lines.push(`Inside the Studio: ${r.site.internal.browser}   (curl -H "Host: ${r.site.internal.host}" ${r.site.internal.url})`);
@@ -505,6 +525,17 @@ async function wpCommand(sub, rest, opts, out) {
       const r = await request('POST', '/wordpress/login', body);
       // only the address: made for $(studio wp login-url)
       out(r, r.url);
+      return;
+    }
+    case 'php': {
+      if (!rest[0]) {
+        const r = await request('GET', '/wordpress');
+        if (!r.available) throw new Error(`WordPress is not available on this Studio: ${r.reason}`);
+        out({ php: r.php, wordpress: r.wordpress }, phpLines(r));
+        return;
+      }
+      const r = await request('POST', '/wordpress/php', { version: String(rest[0]).replace(/^php-?/i, '') });
+      out(r, `The site runs on PHP ${r.wordpress.phpVersion} now (wp and php in this project, too).` + (r.warning ? `\nWARNING: ${r.warning}` : ''));
       return;
     }
     case 'restart': {
@@ -616,6 +647,33 @@ async function skillCommand(sub, rest, opts, out) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// studio sign — apps signed with the user's key (the key itself stays on the server)
+// ---------------------------------------------------------------------------
+async function signCommand(files, opts, out) {
+  if (!files.length || files[0] === 'status') {
+    const r = await request('GET', '/sign');
+    const line = (label, key, can) =>
+      `${label.padEnd(18)}${!can ? 'this Studio has no tools for it' : key ? `${key.name} — ${key.subject} (until ${String(key.notAfter).slice(0, 10)})\n${' '.repeat(18)}SHA-256 ${key.sha256}` : 'no key — the user adds one on the Account page (App signing keys)'}`;
+    out(r, r.off
+      ? 'Signing is switched off for this project (project settings).'
+      : [line('.apk .aab', r.android, r.tools.apk), line('.exe .dll .msi', r.windows, r.tools.windows)].join('\n'));
+    return;
+  }
+  if (opts.out && files.length > 1) throw new Error('--out works with one file');
+  const done = [];
+  for (const f of files) {
+    const { signed } = await request('POST', '/sign', {
+      path: path.resolve(process.cwd(), f),
+      ...(opts.out ? { out: path.resolve(process.cwd(), String(opts.out)) } : {}),
+      ...(opts.key ? { key: String(opts.key) } : {}),
+    });
+    done.push(signed);
+    if (!opts.json) console.log(`Signed ${signed.path} with "${signed.key.name}" (SHA-256 ${signed.key.sha256}).${signed.notes.map((n) => `\nNote: ${n}`).join('')}`);
+  }
+  if (opts.json) console.log(JSON.stringify(done, null, 2));
+}
+
 async function main() {
   const { pos, opts } = parseArgs(process.argv.slice(2));
   const out = (data, text) => console.log(opts.json ? JSON.stringify(data, null, 2) : text);
@@ -653,6 +711,10 @@ async function main() {
   }
   if (cmd === 'wp' || cmd === 'wordpress') {
     await wpCommand(sub, rest, opts, out);
+    return;
+  }
+  if (cmd === 'sign') {
+    await signCommand(pos.slice(1), opts, out);
     return;
   }
   if (cmd === 'packs' || cmd === 'pack') {

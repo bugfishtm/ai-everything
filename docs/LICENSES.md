@@ -36,6 +36,8 @@ free software under the GNU General Public License, version 3 (`LICENSE.md`).
 | Component | How it gets in | License / terms | Notes |
 |-----------|----------------|-----------------|-------|
 | Debian packages (ffmpeg, ImageMagick, SoX, FluidSynth, mingw-w64, NSIS, OpenJDK, git …) | apt at build | various open-source (GPL/LGPL/MIT/BSD …) | see *Source code* below |
+| PHP 8.2 – 8.5 with extensions (WordPress sites) | apt at build ([packages.sury.org](https://packages.sury.org/php/), the PHP packages of Debian's PHP maintainer) | PHP License 3.01; extensions under their own open-source licenses | the versions are the build argument `PHP_VERSIONS` |
+| apksigner, zipalign · osslsigncode (signing users' apps) | apt at build (Debian) | Apache-2.0 · GPL-3.0 | separate programs the Studio starts; with the Android SDK installed its own apksigner and zipalign are used |
 | MariaDB server + client (the built-in database) | apt at build (Debian) | GPL-2.0 | runs as its own process; the Studio talks to it over a socket |
 | FluidR3 GM SoundFont | apt (`fluid-soundfont-gm`) | MIT | used by the `gm-instruments` pack |
 | Node.js base image | `node:24-bookworm` | MIT + bundled licenses | |

@@ -5,3 +5,5 @@ export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.dotnet/tools:/data/sd
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/opt/ms-playwright}"
 export CHROMIUM_PATH="${CHROMIUM_PATH:-/usr/local/bin/chromium}"
 export NODE_PATH="${NODE_PATH:-/usr/local/lib/node_modules}"
+# `php` and `wp` in the version of the project's WordPress (server/src/php.ts)
+if [ -n "${STUDIO_PHP_DIR:-}" ]; then export PATH="$STUDIO_PHP_DIR:$PATH"; fi

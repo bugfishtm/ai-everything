@@ -18,6 +18,8 @@ studio lib info ast_k3m9x2qp7v
 studio lib get ast_k3m9x2qp7v --to assets/models/tree
 studio lib add exports/tree.glb --name "Low-poly pine tree" --kind model3d --tags tree,nature,lowpoly --desc "1.2k tris, 2 materials"
 studio lib add models/chest/ --name "Treasure chest" --main chest.gltf
+studio wp php 8.4                       # PHP version of the project's WordPress (no version = list)
+studio sign exports/app.apk             # sign with the user's own key (no file = which keys there are)
 studio whoami
 studio tools
 ```

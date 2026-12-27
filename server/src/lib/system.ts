@@ -84,6 +84,9 @@ function agentBinDirs(): string[] {
   return dirs;
 }
 
+/** Holds only `php`, in the version of the project's WordPress (php.ts); missing for other projects. */
+export const phpDirOfProject = (projectId: number | string) => path.join(config.wordpressDir, 'php', String(projectId));
+
 export function baseUserEnv(su: SysUser, extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const k of [...PASSTHROUGH, ...config.userEnvAllow]) {
@@ -118,6 +121,12 @@ export function baseUserEnv(su: SysUser, extra: Record<string, string | undefine
   for (const [k, v] of Object.entries(extra)) {
     if (v === undefined) delete env[k];
     else env[k] = v;
+  }
+  // `php` and `wp` of a project run in the PHP version of its WordPress; login shells reset PATH
+  // and add the folder again (docker/profile.sh)
+  if (/^\d+$/.test(extra.STUDIO_PROJECT_ID ?? '')) {
+    env.STUDIO_PHP_DIR = phpDirOfProject(extra.STUDIO_PROJECT_ID!);
+    env.PATH = `${env.STUDIO_PHP_DIR}:${env.PATH}`;
   }
   return env;
 }
@@ -196,6 +205,27 @@ export function spawnAs(su: SysUser, cmd: string, args: string[], opts: SpawnAsO
 export function nobodyCommand(cmd: string, args: string[]): [string, string[]] {
   if (!isolation()) return [cmd, args];
   return [setprivBin(), ['--reuid=65534', '--regid=65534', '--clear-groups', '--no-new-privs', '--', systemBin(cmd) ?? cmd, ...args]];
+}
+
+/**
+ * The programs that sign apps (signing.ts) have an account of their own: they hold a user's key while
+ * they read a file nobody checked, so neither users nor the converters above may share it.
+ */
+const SIGNER_ID = 65533;
+function signerCommand(cmd: string, args: string[]): [string, string[]] {
+  if (!isolation()) return [systemBin(cmd) ?? cmd, args];
+  return [setprivBin(), [`--reuid=${SIGNER_ID}`, `--regid=${SIGNER_ID}`, '--clear-groups', '--no-new-privs', '--', systemBin(cmd) ?? cmd, ...args]];
+}
+export async function chownToSigner(dir: string): Promise<void> {
+  if (isolation()) await fsp.chown(dir, SIGNER_ID, SIGNER_ID);
+}
+export function spawnAsSigner(cmd: string, args: string[]): ChildProcess {
+  const [file, fargs] = signerCommand(cmd, args);
+  return spawn(file, fargs, { cwd: '/', env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+export function runAsSigner(cmd: string, args: string[], opts: RunOptions & { env: NodeJS.ProcessEnv }): Promise<RunResult> {
+  const [file, fargs] = signerCommand(cmd, args);
+  return run(file, fargs, opts);
 }
 
 /**

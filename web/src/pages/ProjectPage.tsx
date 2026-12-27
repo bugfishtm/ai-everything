@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { api, downloadUrl, errMsg, type Area, type PermissionMode, type Project, type Tool, type TreeNode } from '../api';
+import { api, downloadUrl, errMsg, type Area, type PermissionMode, type Project, type SignResult, type Tool, type TreeNode } from '../api';
 import { ChatPanel } from '../components/ChatPanel';
 import { FileTree } from '../components/FileTree';
 import { FileViewer } from '../components/FileViewer';
@@ -164,6 +164,11 @@ export function ProjectPage() {
         }, 400);
       } else if (msg.t === 'chat.status' && msg.projectId === id) {
         setBusy(msg.running);
+      } else if (msg.t === 'signing.done' && msg.projectId === id) {
+        // apps in exports/ were signed after the AI's turn
+        const { signed, failed } = msg as unknown as { signed: SignResult[]; failed: { path: string; error: string }[] };
+        for (const s of signed) ui.toast(`${s.path} is signed with “${s.key.name}”${s.notes.length ? ` — ${s.notes.join('; ')}` : ''}`);
+        for (const f of failed) ui.toast(`${f.path} was not signed: ${f.error}`, 'error');
       }
     });
     return () => {
@@ -172,6 +177,11 @@ export function ProjectPage() {
       clearTimeout(treeTimer.current);
     };
   }, [id, loadTree]);
+
+  // on a small screen the chosen tab may be outside the visible part of the tab bar
+  useEffect(() => {
+    document.querySelector('.ws-tabs .tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tab]);
 
   const show = useCallback((t: string) => {
     setTab(t);
@@ -318,10 +328,10 @@ export function ProjectPage() {
         <button className={cls('btn sm icon', showFiles ? 'primary' : 'ghost')} onClick={() => setShowFiles(!showFiles)} title="Toggle files">
           <PanelLeft size={15} />
         </button>
-        <span className="area-icon" style={{ width: 28, height: 28, borderRadius: 8 }}>
+        <span className="area-icon hide-phone" style={{ width: 28, height: 28, borderRadius: 8 }}>
           <AreaIcon icon={area?.icon ?? 'sparkles'} size={15} />
         </span>
-        <div className="col" style={{ gap: 0, minWidth: 0 }}>
+        <div className="col ws-name" style={{ gap: 0, minWidth: 0 }}>
           <span className="ws-title ellipsis">{project.name}</span>
           <span className="faint small">{area?.name}</span>
         </div>
@@ -332,7 +342,7 @@ export function ProjectPage() {
         )}
         {busy && (
           <span className="busy-pill">
-            <Spinner size={12} /> {projectAi === 'claude' ? 'Claude' : 'The AI'} is working
+            <Spinner size={12} /> <span className="hide-phone">{projectAi === 'claude' ? 'Claude' : 'The AI'} is working</span>
           </span>
         )}
         <span className="spacer" />
@@ -347,8 +357,7 @@ export function ProjectPage() {
           </button>
         )}
         <select
-          className="select"
-          style={{ width: 'auto', height: 30, fontSize: 13 }}
+          className="select ws-mode"
           value={project.settings.permissionMode}
           onChange={(e) => void changeMode(e.target.value as PermissionMode)}
           title={PERMISSION_MODES.find((m) => m.id === project.settings.permissionMode)?.hint}

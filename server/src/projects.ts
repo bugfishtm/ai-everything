@@ -41,6 +41,8 @@ export interface ProjectSettings {
   previewPath?: string;
   /** numbered releases (releases.ts) — changed through /projects/:id/versioning, not by PATCH */
   versioning?: Versioning;
+  /** what apps built here are signed with (signing.ts): 'auto' = the user's default key, 'off', or a key of theirs */
+  signingKey?: 'auto' | 'off' | number;
   /** shown first in the project lists */
   pinned?: boolean;
   /** hidden from the project lists unless "archived" is shown */
@@ -280,6 +282,7 @@ const settingsSchema = z
     effort: z.enum(['', 'low', 'medium', 'high', 'xhigh', 'max']),
     permissionMode: z.enum(['bypass', 'acceptEdits', 'ask', 'plan']),
     previewPath: z.string().trim().max(512),
+    signingKey: z.union([z.enum(['auto', 'off']), z.number().int().positive()]),
     pinned: z.boolean(),
     archived: z.boolean(),
   })

@@ -62,7 +62,7 @@ Move, rotate and reshape objects in the view, assign materials and textures, bui
 
 ![WordPress](./_images/wordpress.webp)
 
-A WordPress project is a real site: installed with one click, with its own database, its own PHP and its own address. Your plugins, themes and blocks live next to it in the project — versioned, live at once, started from working starters, exported as installable zips. One tab manages the site: plugins, themes, updates, the PHP log, database exports, and a one-click sign-in to the admin area.
+A WordPress project is a real site: installed with one click, with its own database, its own PHP — in the version you choose — and its own address. Your plugins, themes and blocks live next to it in the project — versioned, live at once, started from working starters, exported as installable zips. One tab manages the site: plugins, themes, updates, the PHP log, database exports, and a one-click sign-in to the admin area.
 
 ### 🏷️ Versions and releases
 

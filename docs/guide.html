@@ -56,6 +56,8 @@
 <h4>While the AI works</h4>
 <p><strong>Queue:</strong> keep typing — Enter (or <em>Queue</em>) adds your next message to a queue instead of interrupting. Queued messages appear under the chat, can be edited or removed, and are answered one after another once the current turn is done. <em>Stop</em> or a failed turn pauses the queue; <em>Continue</em> resumes it.</p>
 <p><strong>Side chat:</strong> <code>/btw</code> plus a question (or the <em>Side chat</em> button) asks about the chat — “what did it just change?” — in a separate panel. It does not go into the conversation and does not interrupt the AI.</p>
+<p><strong>Pictures:</strong> a click or tap opens any picture in the chat full size — zoom with the wheel, two fingers or a double click, and go through all pictures of the chat with the arrow keys or by swiping.</p>
+<p><strong>On a phone or tablet</strong> the terminals get a key bar: Esc, Tab, arrows, Backspace, Ctrl and Alt (tap once for the next key, twice to lock), and under <em>⋯</em> paste, copy, page keys, symbols and the text size. Swipe to scroll; hold a finger on the text to select and copy it.</p>
 <h4>How much the AI may do on its own</h4>
 <div class="table-wrap"><table><thead><tr><th>Mode</th><th>Meaning</th></tr></thead><tbody><tr><td>Autonomous</td><td>The AI works without asking. It runs in your sandbox account and can only reach your own files.</td></tr><tr><td>Ask for commands</td><td>File edits happen; commands need your OK in the chat.</td></tr><tr><td>Ask for everything</td><td>Every change and command is shown for approval.</td></tr><tr><td>Plan only</td><td>The AI reads and plans, and changes nothing.</td></tr></tbody></table></div><p>The mode is set per project (top bar, or project settings) — together with the AI and the model for new chats.</p>
 <h2 id="connecting-an-ai">Connecting an AI<a class="anchor" href="#connecting-an-ai" aria-label="Link to this section">#</a></h2>
@@ -126,8 +128,9 @@
 
 <ul>
   <li><strong>Games and web apps</strong> run in the <em>Preview</em> (or <em>Play</em>) tab in a sandboxed frame. The AI checks its own work in a headless browser — screenshots and console output.</li>
-  <li><strong>Android apps</strong> are built with Gradle into a debug APK in <code>exports/</code>. An administrator installs the Android SDK once (<em>Admin → Android SDK</em>).</li>
+  <li><strong>Android apps</strong> are built with Gradle into an APK in <code>exports/</code>. An administrator installs the Android SDK once (<em>Admin → Android SDK</em>).</li>
   <li><strong>Windows software</strong> is cross-compiled: .NET for console, WinForms and WPF programs, mingw-w64 for C and C++, NSIS for installers.</li>
+  <li><strong>Signing</strong>: add your Android keystore or your Windows code signing certificate under <em>Account &amp; AI → App signing keys</em> (with its password, if it has one). The Studio then signs the apps in <code>exports/</code> after each AI turn; <em>Sign</em> in the menu of a file does it at once. The key is stored encrypted and never enters a project. Keep your own copy.</li>
 </ul>
 <h4>A backend for your app</h4>
 <p>When an app needs multiplayer, cloud saves, a leaderboard or an API, the AI writes a Node.js server in the project's <code>server/</code> folder and the Studio runs it — no other hosting needed. It is reachable at <code>&lt;Studio address&gt;/srv/&lt;name&gt;/</code> over HTTP and WebSocket. The <em>Server</em> tab shows status, live log, environment variables, restart and rollback; the <em>Servers</em> page lists all of yours.</p>
@@ -149,6 +152,7 @@
 <ol>
   <li><strong>Set it up</strong> in the <em>WordPress</em> tab: title, admin user, language. The current WordPress is downloaded, gets its own database and its own address, and is switched on.</li>
   <li><strong>Open it</strong>: <em>Open site</em>, and <em>Open admin</em> — which signs you in without a password.</li>
+  <li><strong>PHP version</strong>: choose it when you set the site up, or later under <em>Tools</em> — each project has its own, and the site, WP-CLI and <code>php</code> in the terminal always use the same one. Pick what your live server runs.</li>
   <li><strong>Build for it</strong>: <em>New plugin</em> or <em>New theme</em> starts from working code, or just tell the AI what you need.</li>
   <li><strong>Export</strong> an installable zip for any other WordPress.</li>
 </ol>

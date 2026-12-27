@@ -53,13 +53,18 @@ jobs:
             studio-3d new m.scene.yaml && studio-3d build m.scene.yaml --preview --json | tail -1
             studio-3d new f.scene.yaml --template organic && studio-3d build f.scene.yaml --json | tail -1
             studio packs list'
-      - name: WordPress hosting — PHP-FPM, the extensions WordPress needs, WP-CLI, the starters
+      - name: WordPress hosting — every PHP version with FPM and all extensions, WP-CLI, the starters
         run: |
           docker run --rm ai-everything:ci bash -c '
             set -e
-            php --version | head -1 && ls /usr/sbin/php-fpm* && wp --allow-root --version
-            php -m | grep -qi mysqli && php -m | grep -qi curl && php -m | grep -qi gd && php -m | grep -qi mbstring && php -m | grep -qi "Zend OPcache"
-            php -l /opt/studio/tools/studio/templates/wordpress/mu-plugin.php
+            for v in 8.2 8.3 8.4 8.5; do
+              "php$v" --version | head -1 && "/usr/sbin/php-fpm$v" --version | head -1
+              for e in mysqli curl gd imagick intl mbstring xml zip bcmath soap "Zend OPcache"; do
+                "php$v" -m | grep -qix "$e" || { echo "PHP $v: $e is missing"; exit 1; }
+              done
+              "php$v" -l /opt/studio/tools/studio/templates/wordpress/mu-plugin.php
+              "php$v" /usr/local/bin/wp --allow-root --version
+            done
             ls /opt/studio/tools/studio/templates/wordpress
             test -f /opt/studio/templates/wordpress/GUIDE.md'
       - name: The image must not contain Claude Code (Anthropic's proprietary software)

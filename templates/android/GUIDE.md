@@ -14,8 +14,17 @@ If it is missing, tell the user.
   without a device — read the PNGs to check the UI.
 - `android docs …` searches the official Android knowledge base.
 
-**Stack** — Kotlin + Jetpack Compose + Material 3. Copy the result:
-`cp app/build/outputs/apk/debug/app-debug.apk exports/<app>-debug.apk`.
+**Stack** — Kotlin + Jetpack Compose + Material 3.
+
+**Deliver** — `studio sign` shows whether the user has stored a signing key (Account page → App
+signing keys); your system prompt says so, too.
+- With a key: build the release variant without a `signingConfig` and let the Studio sign it —
+  `./gradlew assembleRelease`, `cp app/build/outputs/apk/release/app-release-unsigned.apk exports/<app>.apk`,
+  `studio sign exports/<app>.apk`. For Google Play: `./gradlew bundleRelease` and the `.aab`.
+  Android installs an update only with the same key, the same `applicationId` and a higher
+  `versionCode`.
+- Without one: the debug build — `cp app/build/outputs/apk/debug/app-debug.apk exports/<app>-debug.apk`.
+- Never put keystores or passwords into the project, and do not create a release key yourself.
 
 **Check your work** — no emulator here: `./gradlew assembleDebug lint testDebugUnitTest` and
 Compose preview renders.

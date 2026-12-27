@@ -383,4 +383,39 @@ export const MIGRATIONS: { version: number; name: string; statements: string[] }
        ) ${T}`,
     ],
   },
+  {
+    version: 11,
+    name: 'PHP version of each WordPress site',
+    statements: [
+      // "8.4" — sites that existed before keep the PHP they were set up with (Debian 12: 8.2)
+      `ALTER TABLE wordpress_sites ADD COLUMN php_version VARCHAR(8) NOT NULL DEFAULT '8.2' AFTER desired`,
+    ],
+  },
+  {
+    version: 12,
+    name: 'app signing keys of the users',
+    statements: [
+      // store_enc: PKCS#12 file (base64) with a random password (pass_enc), both encrypted with APP_SECRET
+      `CREATE TABLE signing_keys (
+         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+         owner_id INT UNSIGNED NOT NULL,
+         name VARCHAR(80) NOT NULL,
+         platform ENUM('android','windows') NOT NULL,
+         alias VARCHAR(255) NULL,
+         store_enc MEDIUMTEXT NOT NULL,
+         pass_enc TEXT NOT NULL,
+         subject VARCHAR(512) NOT NULL,
+         issuer VARCHAR(512) NOT NULL,
+         sha256 CHAR(95) NOT NULL,
+         sha1 CHAR(59) NOT NULL,
+         not_before DATETIME(3) NOT NULL,
+         not_after DATETIME(3) NOT NULL,
+         is_default TINYINT(1) NOT NULL DEFAULT 0,
+         created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+         last_used_at DATETIME(3) NULL,
+         KEY ix_signing_owner (owner_id, platform),
+         CONSTRAINT fk_signing_owner FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+       ) ${T}`,
+    ],
+  },
 ];

@@ -8,6 +8,7 @@ import {
   Film,
   Image as ImageIcon,
   Ellipsis,
+  FileKey,
   FilePlus,
   FolderPlus,
   FolderUp,
@@ -19,7 +20,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useCallback, useRef, useState, type DragEvent, type MouseEvent as RMouseEvent } from 'react';
-import { api, downloadUrl, errMsg, upload, type TreeNode } from '../api';
+import { api, downloadUrl, errMsg, upload, type SignResult, type TreeNode } from '../api';
 import { cls, dirname, formatBytes } from '../util';
 import { ContextMenu, FileIcon, Spinner, useUi, type MenuItem } from './ui';
 
@@ -204,6 +205,18 @@ export function FileTree({ projectId, tree, loading, selected, onOpen, onRefresh
     }
   };
 
+  /** with the user's own key, on the server (Account page → App signing keys) */
+  const sign = async (path: string) => {
+    ui.toast(`Signing ${path} …`);
+    try {
+      const { signed } = await api<{ signed: SignResult }>(`/projects/${projectId}/sign`, { body: { path } });
+      ui.toast(`${signed.path} is signed with “${signed.key.name}”${signed.notes.length ? ` — ${signed.notes.join('; ')}` : ''}`);
+      onRefresh();
+    } catch (err) {
+      ui.toast(errMsg(err), 'error');
+    }
+  };
+
   const menuItems = (node: TreeNode | null): MenuItem[] => {
     const dir = node ? (node.type === 'dir' ? node.path : dirname(node.path)) : '';
     const items: MenuItem[] = [];
@@ -259,6 +272,7 @@ export function FileTree({ projectId, tree, loading, selected, onOpen, onRefresh
         ...(node.type === 'dir'
           ? [{ label: 'Install as pack', icon: <Package size={15} />, onClick: () => installPack(node.path) }]
           : []),
+        ...(node.type === 'file' && /\.(apk|aab|exe|dll|msi)$/i.test(node.name) ? [{ label: 'Sign', icon: <FileKey size={15} />, onClick: () => sign(node.path) }] : []),
         { label: 'Rename', icon: <Pencil size={15} />, onClick: () => rename(node) },
         { label: '', divider: true, onClick: () => {} },
         { label: 'Delete', icon: <Trash2 size={15} />, danger: true, onClick: () => remove(node) },

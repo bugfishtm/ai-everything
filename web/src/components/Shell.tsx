@@ -72,11 +72,26 @@ export function CliBanner() {
   );
 }
 
+const MENU_EVENT = 'studio:menu';
+/** Opens the navigation on small screens — the chat page shows it in its own top bar. */
+export function MenuButton() {
+  return (
+    <button className="btn ghost icon sm menu-btn" onClick={() => window.dispatchEvent(new Event(MENU_EVENT))} aria-label="Menu" title="Menu">
+      <Menu size={17} />
+    </button>
+  );
+}
+
 export function Shell() {
   const { user, areas, logout } = useStudio();
   const [open, setOpen] = useState(false);
   const loc = useLocation();
   useEffect(() => setOpen(false), [loc.pathname]);
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener(MENU_EVENT, show);
+    return () => window.removeEventListener(MENU_EVENT, show);
+  }, []);
 
   return (
     <div className="shell">

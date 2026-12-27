@@ -29,6 +29,8 @@ services:
         INSTALL_BROWSERS: ${INSTALL_BROWSERS:-true}
         # PHP + WP-CLI for the WordPress area (WordPress itself is downloaded at runtime)
         INSTALL_WORDPRESS: ${INSTALL_WORDPRESS:-true}
+        # the PHP versions a site can choose from (packages.sury.org)
+        PHP_VERSIONS: ${PHP_VERSIONS:-8.2 8.3 8.4 8.5}
     image: bugfishtm/ai-everything:latest
     restart: unless-stopped
     ports:
@@ -89,6 +91,8 @@ services:
       # its own database), served on the website ports under its address and domains
       WORDPRESS_ENABLED: ${WORDPRESS_ENABLED:-true}
       MAX_WORDPRESS_PER_USER: ${MAX_WORDPRESS_PER_USER:-5}
+      # PHP version of new sites until an admin chooses one on the website (Admin page)
+      WORDPRESS_PHP_VERSION: ${WORDPRESS_PHP_VERSION:-8.4}
       WORDPRESS_MEMORY_MB: ${WORDPRESS_MEMORY_MB:-256}
       WORDPRESS_MAX_WORKERS: ${WORDPRESS_MAX_WORKERS:-6}
       WORDPRESS_UPLOAD_MB: ${WORDPRESS_UPLOAD_MB:-64}
@@ -97,6 +101,9 @@ services:
       # only with an EXTERNAL MySQL server (MYSQL_HOST): an account that may create databases
       WORDPRESS_DB_ADMIN_USER: ${WORDPRESS_DB_ADMIN_USER:-}
       WORDPRESS_DB_ADMIN_PASSWORD: ${WORDPRESS_DB_ADMIN_PASSWORD:-}
+      # apps signed with the users' own keys: largest file, time server for Windows signatures (off = none)
+      SIGN_LIMIT_MB: ${SIGN_LIMIT_MB:-1024}
+      SIGN_TIMESTAMP_URL: ${SIGN_TIMESTAMP_URL:-}
       # largest exports/ folder kept with a release (versioning)
       RELEASE_EXPORTS_MB: ${RELEASE_EXPORTS_MB:-1024}
       # More AIs besides Claude Code (ACP agents: codex, gemini, opencode) — switched on in

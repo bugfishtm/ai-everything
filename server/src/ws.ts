@@ -89,7 +89,13 @@ export function closeUserSockets(userId: number): void {
  * another listener (the HTTPS port, sites.ts) can serve the same endpoint.
  */
 export function attachWs(server: Server): UpgradeHandler {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 4 * 1024 * 1024,
+    // terminal screens and chat streams shrink to a fraction — noticeable on mobile connections.
+    // Small messages (key presses) stay as they are; no context is kept between messages (memory).
+    perMessageDeflate: { threshold: 1024, serverNoContextTakeover: true, clientNoContextTakeover: true, concurrencyLimit: 8, zlibDeflateOptions: { level: 3 } },
+  });
 
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
     // a socket error after the upgrade request (reset, timeout) must never reach the process

@@ -13,6 +13,7 @@ import { type ProjectRow, projectSettings } from '../projects.js';
 import { versioningPrompt } from '../releases.js';
 import { androidSdkSummary } from '../sdk.js';
 import { servicesOfProjectSync } from '../services.js';
+import { signingPrompt } from '../signing.js';
 import { siteOfProjectSync } from '../sites.js';
 import { promptAddendum } from '../skills.js';
 import { allTools, getToolchains, hasToolchain, type ToolManifest, toolsForArea } from '../tools.js';
@@ -35,7 +36,8 @@ function toolBlock(t: ToolManifest): string {
 /** The Studio prompt of a project plus the admin's and the user's instructions and their skills. */
 export async function buildProjectPrompt(project: ProjectRow, dir: string): Promise<string> {
   const extra = await promptAddendum(project.owner_id, project.area).catch(() => '');
-  return [buildSystemPrompt(project, dir), extra].filter(Boolean).join('\n\n');
+  const signing = await signingPrompt(project).catch(() => '');
+  return [buildSystemPrompt(project, dir), signing, extra].filter(Boolean).join('\n\n');
 }
 
 function buildSystemPrompt(project: ProjectRow, dir: string): string {

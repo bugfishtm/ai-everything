@@ -10,12 +10,14 @@
  *   exports/              installable zips of the own modules, database dumps
  * Each installation has
  *   - its own database in the built-in MariaDB (an own account that sees nothing else),
- *   - its own PHP-FPM (started on the first request, stopped when idle): the workers run as the
- *     owner's sandbox user and are confined to the project folder (open_basedir, no shell functions),
+ *   - its own PHP-FPM (started on the first request, stopped when idle) in the PHP version chosen for
+ *     the project (php.ts): the workers run as the owner's sandbox user and are confined to the
+ *     project folder (open_basedir, no shell functions),
  *   - a website (sites.ts, mode "wordpress"): <name>.localhost, <name>.<base domain> and the
  *     user's own domains with HTTPS certificates — requests arrive there and are handed to PHP
  *     over FastCGI; static files are sent by the Studio itself.
- * Management (install, plugins, themes, updates, exports) uses WP-CLI as the owner.
+ * Management (install, plugins, themes, updates, exports) uses WP-CLI as the owner, in the same PHP
+ * version as the site.
  * /data/wordpress/<id>/ holds the runtime files: fpm.conf, the socket and fpm.log (root only),
  * run/ and tmp/ (the owner's: PHP error log, sessions, upload temp).
  */
@@ -38,10 +40,12 @@ import { decryptSecret, encryptSecret, randomToken } from './lib/crypto.js';
 import { FcgiError, fcgiRequest } from './lib/fastcgi.js';
 import { HttpError, intParam, notFound, parse } from './lib/http.js';
 import { mimeFor } from './lib/mime.js';
-import { baseUserEnv, ensureSysUser, isolation, killTree, run, runAs, which, type SysUser } from './lib/system.js';
+import { baseUserEnv, ensureSysUser, isolation, killTree, phpDirOfProject, run, runAs, which, type SysUser } from './lib/system.js';
 import { userMkdir, userRemove, userStat, userWriteFile } from './lib/userfs.js';
+import { defaultPhpVersion, detectPhp, linkProjectPhp, PHP_DEFAULT_KEY, PHP_VERSION_RE, phpBuildFor, phpBuilds, phpChoices, phpInstalled, phpSupport, unlinkProjectPhp, type PhpBuild } from './php.js';
 import { getProjectRow, loadOwnedProject, notifyProjectChanged, projectDir, type ProjectRow } from './projects.js';
 import { versioningOf } from './releases.js';
+import { setSetting } from './settings.js';
 import { deleteSiteOfProject, ensureWordPressSite, page, setWordPressBackend, siteHostsOfProject, siteOfProjectSync, siteStateChanged } from './sites.js';
 import { publish } from './ws.js';
 
@@ -66,6 +70,8 @@ interface WpRow {
   project_id: number;
   state: 'new' | 'installing' | 'ready' | 'error';
   desired: 'running' | 'stopped';
+  /** the chosen PHP, "8.4" */
+  php_version: string;
   db_name: string | null;
   db_user: string | null;
   db_pass_enc: string | null;
@@ -80,6 +86,8 @@ interface WpRow {
 
 interface Runtime {
   child: ChildProcess | null;
+  /** the PHP the running process was started with */
+  build: PhpBuild | null;
   listening: boolean;
   starting: Promise<void> | null;
   stopping: boolean;
@@ -99,7 +107,7 @@ const rows = new Map<number, WpRow>();
 const byProject = new Map<number, number>();
 const runtimes = new Map<number, Runtime>();
 
-const bins: { fpm: string | null; wp: string | null; php: string | null; phpVersion: string } = { fpm: null, wp: null, php: null, phpVersion: '' };
+const bins: { wp: string | null } = { wp: null };
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$/;
 /** names of plugins and themes on wordpress.org (and of folders in wp-content) */
@@ -123,7 +131,7 @@ const TEMPLATES: Record<ModuleKind, { id: string; name: string; description: str
 function runtime(id: number): Runtime {
   let rt = runtimes.get(id);
   if (!rt) {
-    rt = { child: null, listening: false, starting: null, stopping: false, startedAt: null, lastRequestAt: 0, lastCronAt: 0, crashes: [], message: null, log: [], job: [], busy: null };
+    rt = { child: null, build: null, listening: false, starting: null, stopping: false, startedAt: null, lastRequestAt: 0, lastCronAt: 0, crashes: [], message: null, log: [], job: [], busy: null };
     runtimes.set(id, rt);
   }
   return rt;
@@ -145,7 +153,7 @@ const kitDir = () => path.join(config.toolsDir, 'studio', 'templates', 'wordpres
 export function wordpressAvailable(): { ok: boolean; reason: string } {
   if (!config.wordpress.enabled) return { ok: false, reason: 'WordPress is switched off on this Studio (WORDPRESS_ENABLED=false)' };
   if (!config.sites.enabled) return { ok: false, reason: 'WordPress needs the website hosting, which is switched off on this Studio (SITES_ENABLED=false)' };
-  if (!bins.fpm || !bins.php) return { ok: false, reason: 'PHP is not part of this image (build it with INSTALL_WORDPRESS=true)' };
+  if (!phpBuilds().length) return { ok: false, reason: 'PHP is not part of this image (build it with INSTALL_WORDPRESS=true)' };
   if (!bins.wp) return { ok: false, reason: 'WP-CLI is not part of this image (build it with INSTALL_WORDPRESS=true)' };
   return { ok: true, reason: '' };
 }
@@ -209,9 +217,17 @@ function job(row: WpRow, line: string): void {
   changed(row);
 }
 
+/** The PHP a site runs on right now — or starts with on the next request. */
+function phpOf(row: WpRow): PhpBuild | null {
+  const rt = runtime(row.id);
+  return (rt.child && rt.build) || phpBuildFor(row.php_version);
+}
+
 function publicWordPress(row: WpRow) {
   const rt = runtime(row.id);
   const s = row.settings ?? {};
+  const php = phpOf(row);
+  const support = phpSupport(php?.version ?? row.php_version);
   return {
     id: row.id,
     projectId: row.project_id,
@@ -222,7 +238,13 @@ function publicWordPress(row: WpRow) {
     message: rt.message,
     error: row.state === 'error' ? row.last_error : null,
     version: row.info?.version ?? null,
-    phpVersion: bins.phpVersion,
+    /** what the site's own PHP reports ("8.4.29") and the version chosen for the project ("8.4") */
+    phpVersion: php?.full ?? '',
+    phpChosen: row.php_version,
+    /** the chosen version is not part of this image: another one stands in */
+    phpMissing: !phpInstalled(row.php_version),
+    phpSupport: support.state,
+    phpSecurityUntil: support.until,
     title: s.title ?? '',
     locale: s.locale ?? 'en_US',
     adminUser: s.adminUser ?? '',
@@ -428,9 +450,13 @@ async function wpCli(row: WpRow, su: SysUser, dir: string, args: string[], opts:
   if (site) full.push(`--url=${site.primary.replace(/\/+$/, '')}`);
   if (opts.safe !== false) full.push('--skip-plugins', '--skip-themes');
   full.push(...args);
-  return runAs(su, bins.wp!, full, {
+  // started with the site's own PHP — `#!/usr/bin/env php` would take whichever comes first on PATH
+  const php = phpBuildFor(rows.get(row.id)?.php_version ?? row.php_version);
+  if (!php || !bins.wp) throw new HttpError(503, wordpressAvailable().reason || 'PHP is not available');
+  return runAs(su, php.cli, [bins.wp, ...full], {
     cwd: dir,
     env: baseUserEnv(su, {
+      STUDIO_PROJECT_ID: String(row.project_id),
       WP_CLI_CACHE_DIR: path.join(su.home, '.wp-cli', 'cache'),
       WP_CLI_DISABLE_AUTO_CHECK_UPDATE: '1',
       PAGER: 'cat',
@@ -705,7 +731,7 @@ function fpmConfig(row: WpRow, su: SysUser, dir: string): string {
     'security.limit_extensions = .php',
     `env[HOME] = ${su.home}`,
     `env[TMPDIR] = ${tmpDir(id)}`,
-    'env[PATH] = /usr/local/bin:/usr/bin:/bin',
+    `env[PATH] = ${phpDirOfProject(row.project_id)}:/usr/local/bin:/usr/bin:/bin`,
     'php_admin_flag[log_errors] = on',
     'php_admin_flag[display_errors] = off',
     'php_admin_flag[allow_url_include] = off',
@@ -755,6 +781,10 @@ async function startFpm(row: WpRow): Promise<void> {
   if (!project) throw new HttpError(404, 'the project no longer exists');
   const su = await ensureSysUser(row.owner_id);
   const dir = projectDir(project);
+  // the caller may hold a row from before a change of the PHP version
+  row = rows.get(row.id) ?? row;
+  const build = phpBuildFor(row.php_version)!;
+  await linkProjectPhp(row.project_id, build);
   await prepareRuntime(row, su, dir);
   const asRoot = process.getuid?.() === 0;
   const args = [
@@ -767,13 +797,14 @@ async function startFpm(row: WpRow): Promise<void> {
   ];
   // without per-user accounts the workers run as the server user — as root only on explicit request
   if (asRoot && !isolation()) args.push('--allow-to-run-as-root');
-  const child = spawn(bins.fpm!, args, {
+  const child = spawn(build.fpm, args, {
     cwd: runtimeDir(row.id),
     env: { PATH: process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C.UTF-8', TZ: process.env.TZ ?? 'UTC' },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   });
   rt.child = child;
+  rt.build = build;
   rt.listening = false;
   rt.stopping = false;
   rt.startedAt = Date.now();
@@ -860,6 +891,7 @@ export function stopAllWordPress(): void {
 async function destroyRuntime(row: WpRow): Promise<void> {
   await stopFpm(row.id).catch(() => {});
   runtimes.delete(row.id);
+  await unlinkProjectPhp(row.project_id);
   await dropDatabase(row).catch((err) => console.warn(`[wordpress] database of site ${row.id} not removed: ${(err as Error).message}`));
   await fsp.rm(runtimeDir(row.id), { recursive: true, force: true }).catch(() => {});
 }
@@ -1200,12 +1232,13 @@ export interface InstallInput {
   locale?: string;
 }
 
-async function setState(row: WpRow, patch: Partial<Pick<WpRow, 'state' | 'last_error' | 'desired'>> & { settings?: WpSettings; info?: WpInfo; installed?: boolean }): Promise<WpRow> {
+async function setState(row: WpRow, patch: Partial<Pick<WpRow, 'state' | 'last_error' | 'desired' | 'php_version'>> & { settings?: WpSettings; info?: WpInfo; installed?: boolean }): Promise<WpRow> {
   const sets: string[] = [];
   const vals: unknown[] = [];
   if (patch.state !== undefined) (sets.push('state = ?'), vals.push(patch.state));
   if (patch.last_error !== undefined) (sets.push('last_error = ?'), vals.push(patch.last_error));
   if (patch.desired !== undefined) (sets.push('desired = ?'), vals.push(patch.desired));
+  if (patch.php_version !== undefined) (sets.push('php_version = ?'), vals.push(patch.php_version));
   if (patch.settings !== undefined) (sets.push('settings = ?'), vals.push(JSON.stringify(patch.settings)));
   if (patch.info !== undefined) (sets.push('info = ?'), vals.push(JSON.stringify(patch.info)));
   if (patch.installed) sets.push('installed_at = UTC_TIMESTAMP(3)');
@@ -1220,6 +1253,49 @@ async function refreshInfo(row: WpRow, su: SysUser, dir: string): Promise<WpRow>
   const version = r.code === 0 ? r.stdout.trim().split('\n').pop()?.trim() : undefined;
   if (version && version !== row.info?.version) return setState(row, { info: { ...(row.info ?? {}), version } });
   return row;
+}
+
+function checkPhpVersion(version: string): void {
+  if (phpInstalled(version)) return;
+  throw new HttpError(400, `PHP ${version} is not installed on this Studio — available: ${phpBuilds().map((b) => b.version).join(', ')}`);
+}
+
+/**
+ * Another PHP version for one site. Only this site's PHP restarts; then WordPress is loaded once with
+ * all its plugins, so a plugin that cannot run on the new version is noticed here and not by a visitor.
+ */
+async function changePhp(row: WpRow, version: string): Promise<{ wordpress: PublicWordPress; warning: string | null }> {
+  checkPhpVersion(version);
+  if (row.state === 'installing') throw new HttpError(409, 'WordPress is being installed — change the PHP version afterwards');
+  return serialize(row, async () => {
+    const rt = runtime(row.id);
+    const wasRunning = !!rt.child;
+    let fresh = await setState(row, { php_version: version });
+    await linkProjectPhp(row.project_id, phpBuildFor(version)!);
+    await stopFpm(row.id);
+    rt.crashes = [];
+    rt.message = null;
+    let warning: string | null = null;
+    if (fresh.state === 'ready') {
+      try {
+        if (wasRunning && fresh.desired === 'running') await ensureStarted(fresh);
+        const project = await getProjectRow(row.project_id);
+        const su = await ensureSysUser(row.owner_id);
+        const r = await wpCli(fresh, su, projectDir(project!), ['eval', 'echo PHP_VERSION;'], { safe: false, timeoutMs: 60_000 });
+        if (r.code !== 0) {
+          // "PHP Fatal error:  Uncaught Error: … in /data/projects/…/plugins/x/x.php:3" → what and where
+          const fatal = /Fatal error:\s+(?:Uncaught )?(.+?) in (\S+?)(?::\d+| on line)/.exec(`${r.stderr}\n${r.stdout}`);
+          const where = fatal && /(plugins|themes)\/([^/]+)/.exec(fatal[2]);
+          const what = fatal ? `${fatal[1]}${where ? ` (${where[1].slice(0, -1)} “${where[2]}”)` : ''}` : cliError(r);
+          warning = `The site uses PHP ${version} now, but WordPress reports an error with it: ${what.slice(0, 400)}`;
+        }
+      } catch (err) {
+        warning = `PHP ${version} is selected, but the site has a problem with it: ${(err as Error).message}`;
+      }
+      fresh = rows.get(row.id) ?? fresh;
+    }
+    return { wordpress: publicWordPress(fresh), warning };
+  });
 }
 
 async function doInstall(project: ProjectRow, row: WpRow, input: Required<InstallInput>): Promise<void> {
@@ -1282,12 +1358,17 @@ async function doInstall(project: ProjectRow, row: WpRow, input: Required<Instal
   }
 }
 
-async function createRow(project: ProjectRow): Promise<WpRow> {
+async function createRow(project: ProjectRow, phpVersion?: string): Promise<WpRow> {
   const existing = rowOfProject(project.id) ?? (await q1<WpRow>('SELECT * FROM wordpress_sites WHERE project_id = ?', [project.id]));
   if (existing) return cache(existing);
   const n = Number((await q1<{ n: number }>('SELECT COUNT(*) AS n FROM wordpress_sites WHERE owner_id = ?', [project.owner_id]))?.n ?? 0);
   if (n >= config.wordpress.maxPerUser) throw new HttpError(429, `You already have ${n} WordPress sites (limit ${config.wordpress.maxPerUser}). Remove one first.`);
-  const { insertId } = await exec('INSERT INTO wordpress_sites (owner_id, project_id, settings) VALUES (?, ?, ?)', [project.owner_id, project.id, JSON.stringify({})]);
+  const { insertId } = await exec('INSERT INTO wordpress_sites (owner_id, project_id, php_version, settings) VALUES (?, ?, ?, ?)', [
+    project.owner_id,
+    project.id,
+    phpVersion ?? (await defaultPhpVersion()),
+    JSON.stringify({}),
+  ]);
   const prefix = config.db.database.replace(/[^A-Za-z0-9_]/g, '').slice(0, 24) || 'studio';
   await exec('UPDATE wordpress_sites SET db_name = ?, db_user = ?, db_pass_enc = ?, login_secret_enc = ? WHERE id = ?', [
     `${prefix}_wp_${insertId}`,
@@ -1337,14 +1418,7 @@ function loginUrl(row: WpRow, login: string, to: string): string {
 // ---------------------------------------------------------------------------
 export async function initWordPress(): Promise<void> {
   bins.wp = await which('wp');
-  bins.php = await which('php');
-  const sbin = await fsp.readdir('/usr/sbin').catch(() => [] as string[]);
-  const fpm = sbin.filter((f) => /^php-fpm[\d.]*$/.test(f)).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
-  bins.fpm = fpm ? path.join('/usr/sbin', fpm) : await which('php-fpm');
-  if (bins.php) {
-    const v = await run(bins.php, ['-r', 'echo PHP_VERSION;'], { timeoutMs: 15_000 }).catch(() => null);
-    bins.phpVersion = v?.code === 0 ? v.stdout.trim() : '';
-  }
+  await detectPhp();
   setWordPressBackend({
     ready: (projectId) => {
       const row = rowOfProject(projectId);
@@ -1379,7 +1453,17 @@ export async function initWordPress(): Promise<void> {
     const id = /^\d+$/.test(name) ? Number(name) : NaN;
     if (Number.isInteger(id) && !rows.has(id)) await fsp.rm(path.join(config.wordpressDir, name), { recursive: true, force: true }).catch(() => {});
   }
-  console.log(`[wordpress] PHP ${bins.phpVersion} (${path.basename(bins.fpm!)}), WP-CLI — ${rows.size} site${rows.size === 1 ? '' : 's'}`);
+  // `php` of every project in its version (the image may bring other builds than the last one)
+  const projects = new Set([...rows.values()].map((r) => String(r.project_id)));
+  for (const name of await fsp.readdir(path.join(config.wordpressDir, 'php')).catch(() => [] as string[])) {
+    if (/^\d+$/.test(name) && !projects.has(name)) await unlinkProjectPhp(Number(name));
+  }
+  for (const row of rows.values()) {
+    const build = phpBuildFor(row.php_version)!;
+    await linkProjectPhp(row.project_id, build).catch((err) => console.warn(`[wordpress] php of project ${row.project_id}: ${(err as Error).message}`));
+    if (build.version !== row.php_version) console.warn(`[wordpress] site ${row.id} wants PHP ${row.php_version}, which this image does not have — it runs on ${build.version}`);
+  }
+  console.log(`[wordpress] PHP ${phpBuilds().map((b) => b.full).join(', ')} (new sites: ${await defaultPhpVersion()}), WP-CLI — ${rows.size} site${rows.size === 1 ? '' : 's'}`);
   setInterval(() => void housekeeping().catch(() => {}), 60_000).unref();
   setInterval(() => void reloadAll().catch(() => {}), 5 * 60_000).unref();
 }
@@ -1392,14 +1476,16 @@ export function wordpressPrompt(project: ProjectRow): string[] {
   const row = rowOfProject(project.id);
   const site = siteOfProjectSync(project.id);
   const port = config.sites.listenPort;
+  const php = row ? phpOf(row) : null;
   return [
     '## WordPress — this project is a real WordPress site',
     row?.state === 'ready'
-      ? `WordPress ${row.info?.version ?? ''} is installed in \`wordpress/\` (PHP ${bins.phpVersion}) and live at ${site?.addresses.primary ?? '(no address yet)'}.`
+      ? `WordPress ${row.info?.version ?? ''} is installed in \`wordpress/\` (PHP ${php?.full ?? ''}) and live at ${site?.addresses.primary ?? '(no address yet)'}.`
       : 'WordPress is NOT installed yet — the user sets it up in the project\'s WordPress tab (title, admin account). You can already write plugins and themes; they are linked in as soon as it is installed.',
     '- Your own code lives in `plugins/<slug>/` and `themes/<slug>/` at the project root (versioned in git). Start one with `studio wp new plugin|theme <slug> --name "…" [--template basic|settings|block|rest  ·  block|classic]`; it is linked into `wordpress/wp-content/` automatically (`studio wp link` after creating a folder by hand).',
     '- Never edit files inside `wordpress/` (core, installed plugins) — they are replaced by updates and are not versioned. Change behaviour with hooks in an own plugin or a child theme.',
     '- WP-CLI works in `wordpress/`: `cd wordpress && wp plugin activate <slug>`, `wp theme activate <slug>`, `wp plugin install <name> --activate`, `wp option get …`, `wp post create …`, `wp eval \'…\'`, `wp db query "…"`. After activating, check for errors.',
+    `- PHP: the site, \`wp\` and \`php\` in your shell all use the version chosen for this project${php ? ` (${php.version})` : ''}. \`studio wp php\` lists the installed versions (${phpBuilds().map((b) => b.version).join(', ')}), \`studio wp php <version>\` switches the site — only when the user wants it or a plugin requires it. Code you write should also run on the versions the user's own servers have; state the lowest one in the \`Requires PHP:\` header.`,
     `- Look at the result yourself: \`curl -sI -H "Host: ${site?.internal.host ?? '<name>.localhost'}" http://127.0.0.1:${port}/\`, \`studio-browser shot http://${site?.internal.host ?? '<name>.localhost'}:${port}/ --out .studio/site.png\`; for admin pages first \`studio wp login-url [--to /wp-admin/plugins.php]\` and open that address. PHP errors: \`studio wp log\` (switch notices on with \`wp config set WP_DEBUG true --raw\` in wordpress/).`,
     '- Code rules: prefix every function, class, option and hook with the module\'s prefix; escape output (`esc_html`, `esc_attr`, `esc_url`, `wp_kses_post`), sanitize input, check nonces and capabilities on every form and AJAX/REST handler; prepare SQL (`$wpdb->prepare`); load scripts/styles with `wp_enqueue_*`; make strings translatable (`__( \'…\', \'<text-domain>\' )`); no shell functions (they are disabled for the site\'s PHP).',
     '- Deliverable: `studio wp export <slug>` writes an installable zip to exports/ (the folder `<slug>/` inside, version from the header) — the user installs it on any WordPress. Keep the `Version:` header in step with the project version.',
@@ -1434,6 +1520,7 @@ async function statusOf(project: ProjectRow, su: SysUser, dir: string) {
     site: siteOfProjectSync(project.id),
     modules: await ownModules(su, dir),
     templates: TEMPLATES,
+    php: { versions: phpChoices(), default: await defaultPhpVersion() },
     limits: { uploadMb: config.wordpress.uploadMb, memoryMb: config.wordpress.memoryMb, hardened: config.wordpress.harden },
     baseDomain: config.sites.baseDomain || null,
   };
@@ -1443,6 +1530,8 @@ wordpressRouter.get('/projects/:id/wordpress', async (req, res) => {
   const { project, su, dir } = await context(req);
   res.json(await statusOf(project, su, dir));
 });
+
+const phpVersionField = z.string().trim().regex(PHP_VERSION_RE, 'a PHP version like 8.4');
 
 const installBody = z.object({
   title: z.string().trim().min(1).max(120).optional(),
@@ -1454,6 +1543,7 @@ const installBody = z.object({
   adminEmail: z.string().trim().email().max(200).optional(),
   adminPassword: z.string().min(8, 'the password needs at least 8 characters').max(200).optional(),
   locale: z.string().trim().regex(LOCALE_RE, 'language code like en_US or de_DE').optional(),
+  phpVersion: phpVersionField.optional(),
 });
 
 wordpressRouter.post('/projects/:id/wordpress/install', async (req, res) => {
@@ -1461,9 +1551,11 @@ wordpressRouter.post('/projects/:id/wordpress/install', async (req, res) => {
   const avail = wordpressAvailable();
   if (!avail.ok) throw new HttpError(503, avail.reason);
   const body = parse(installBody, req.body ?? {});
-  const row = await createRow(project);
+  if (body.phpVersion) checkPhpVersion(body.phpVersion);
+  let row = await createRow(project, body.phpVersion);
   if (row.state === 'ready') throw new HttpError(409, 'WordPress is already installed in this project');
   if (row.state === 'installing' || runtime(row.id).busy) throw new HttpError(409, 'The installation is running');
+  if (body.phpVersion && body.phpVersion !== row.php_version) row = await setState(row, { php_version: body.phpVersion });
   const generated = !body.adminPassword;
   const input: Required<InstallInput> = {
     title: body.title ?? project.name,
@@ -1499,6 +1591,13 @@ for (const action of ['start', 'stop', 'restart'] as const) {
     res.json({ wordpress: publicWordPress(fresh) });
   });
 }
+
+wordpressRouter.post('/projects/:id/wordpress/php', async (req, res) => {
+  const { row } = await context(req);
+  if (!row) throw new HttpError(409, 'WordPress is not installed in this project yet');
+  const { version } = parse(z.object({ version: phpVersionField }), req.body);
+  res.json(await changePhp(row, version));
+});
 
 wordpressRouter.post('/projects/:id/wordpress/login', async (req, res) => {
   const { su, dir, row } = await readyContext(req);
@@ -1736,7 +1835,7 @@ wordpressRouter.get('/admin/wordpress', async (_req, res) => {
   res.json({
     available: avail.ok,
     reason: avail.reason,
-    phpVersion: bins.phpVersion,
+    php: { versions: phpChoices(), default: await defaultPhpVersion() },
     sites: list
       .map((r) => {
         const row = rows.get(r.id);
@@ -1744,6 +1843,13 @@ wordpressRouter.get('/admin/wordpress', async (_req, res) => {
       })
       .filter(Boolean),
   });
+});
+
+wordpressRouter.put('/admin/wordpress/settings', async (req, res) => {
+  const { phpDefault } = parse(z.object({ phpDefault: phpVersionField }), req.body);
+  checkPhpVersion(phpDefault);
+  await setSetting(PHP_DEFAULT_KEY, phpDefault);
+  res.json({ php: { versions: phpChoices(), default: await defaultPhpVersion() } });
 });
 
 // ---- the AI (studio wp …) ----------------------------------------------------------------------
@@ -1809,6 +1915,14 @@ wordpressAgentRouter.post('/agent/wordpress/restart', async (req, res) => {
   await linkModules(su, dir).catch(() => {});
   await ensureStarted(row);
   res.json({ wordpress: publicWordPress(row) });
+});
+
+wordpressAgentRouter.post('/agent/wordpress/php', async (req, res) => {
+  const { project } = await agentContext(req);
+  const row = rowOfProject(project.id);
+  if (!row) throw new HttpError(409, 'WordPress is not installed yet — the user sets it up in the WordPress tab (the PHP version is chosen there, too)');
+  const { version } = parse(z.object({ version: phpVersionField }), req.body);
+  res.json(await changePhp(row, version));
 });
 
 /** After an AI turn: new module folders are linked in (hooks.ts). */

@@ -1,9 +1,10 @@
 import { Library, Plus, Settings, Trash2 } from 'lucide-react';
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { api, errMsg, type Area, type Asset, type Project } from '../api';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { api, errMsg, type Area, type Asset, type Project, type SigningKey, type SigningKeys } from '../api';
 import { useStudio } from '../store';
 import { ASSET_KINDS, guessKind, MODEL_SUGGESTIONS, PERMISSION_MODES, prettyName } from '../util';
+import { PLATFORM_LABEL } from './SigningCard';
 import { AreaIcon, Modal, Spinner, useUi } from './ui';
 
 // ---------------------------------------------------------------------------
@@ -199,6 +200,11 @@ export function ProjectSettingsModal({ project, onClose, onSaved }: { project: P
   const [effort, setEffort] = useState(project.settings.effort ?? '');
   const [permissionMode, setPermissionMode] = useState(project.settings.permissionMode);
   const [previewPath, setPreviewPath] = useState(project.settings.previewPath ?? '');
+  const [signingKey, setSigningKey] = useState(project.settings.signingKey ?? 'auto');
+  const [keys, setKeys] = useState<SigningKey[]>([]);
+  useEffect(() => {
+    api<SigningKeys>('/signing/keys').then((r) => setKeys(r.keys), () => {});
+  }, []);
   const [busy, setBusy] = useState(false);
 
   const save = async () => {
@@ -206,7 +212,7 @@ export function ProjectSettingsModal({ project, onClose, onSaved }: { project: P
     try {
       const r = await api<{ project: Project }>(`/projects/${project.id}`, {
         method: 'PATCH',
-        body: { name, description, settings: { provider, model, effort, permissionMode, previewPath } },
+        body: { name, description, settings: { provider, model, effort, permissionMode, previewPath, signingKey } },
       });
       onSaved({ ...r.project, dir: project.dir });
       onClose();
@@ -349,6 +355,24 @@ export function ProjectSettingsModal({ project, onClose, onSaved }: { project: P
         <input className="input mono" value={previewPath} onChange={(e) => setPreviewPath(e.target.value)} placeholder="index.html" />
         <div className="hint">The file the Preview tab opens, e.g. dist/index.html after a Vite build.</div>
       </div>
+      {(keys.length > 0 || project.area === 'android' || project.area === 'windows') && (
+        <div className="field">
+          <label className="label">Sign apps with</label>
+          <select className="select" value={String(signingKey)} onChange={(e) => setSigningKey(/^\d+$/.test(e.target.value) ? Number(e.target.value) : (e.target.value as 'auto' | 'off'))}>
+            <option value="auto">{keys.length ? `Your default key (${keys.filter((k) => k.isDefault).map((k) => k.name).join(', ')})` : 'Your default key (none stored yet)'}</option>
+            {keys.map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.name} — {PLATFORM_LABEL[k.platform]}
+              </option>
+            ))}
+            {typeof signingKey === 'number' && keys.length > 0 && !keys.some((k) => k.id === signingKey) && <option value={signingKey}>a removed key (your default is used)</option>}
+            <option value="off">Do not sign</option>
+          </select>
+          <div className="hint">
+            Android and Windows apps in exports/. Keys are managed on the <Link to="/account#signing">Account page</Link>.
+          </div>
+        </div>
+      )}
     </Modal>
   );
 }

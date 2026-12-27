@@ -8,7 +8,9 @@
 #   * /opt/studio/tools — our own text-file based creative software (DAW, 3D, …)
 #   * /opt/studio/packs — expansion packs those tools and Claude can use
 #   * its own database (MariaDB, MySQL compatible) — one container, no extra services
-#   * PHP (FPM) + WP-CLI for the WordPress area (WordPress itself is downloaded at runtime)
+#   * PHP (FPM) in several versions + WP-CLI for the WordPress area (WordPress itself is
+#     downloaded at runtime)
+#   * apksigner, zipalign, osslsigncode: finished apps are signed with the users' own keys
 #
 # Persistent data: two volumes, /data (projects, library, packs, homes, SDKs)
 # and /var/lib/mysql (the database). See docker-compose.yml.
@@ -145,26 +147,56 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/* /var/lib/mysql/*; \
     install -d -o mysql -g mysql -m 0750 /var/lib/mysql /run/mysqld
 
+# --- App signing with the users' own keys (server/src/signing.ts) --------------
+# Android: apksigner + zipalign (the newer ones of an installed Android SDK are preferred), jarsigner
+# for .aab comes with the JDK. Windows: osslsigncode (Authenticode for .exe, .dll and .msi).
+RUN set -eux; \
+    pkgs=""; \
+    if [ "$INSTALL_ANDROID" = "true" ]; then pkgs="$pkgs apksigner zipalign"; fi; \
+    if [ "$INSTALL_DOTNET" = "true" ] || [ "$INSTALL_WINDOWS_CROSS" = "true" ]; then pkgs="$pkgs osslsigncode"; fi; \
+    if [ -n "$pkgs" ]; then \
+      apt-get update; apt-get install -y --no-install-recommends $pkgs; rm -rf /var/lib/apt/lists/*; \
+    fi
+
 ARG INSTALL_WORDPRESS=true
 ARG WP_CLI_VERSION=2.12.0
+# PHP versions a project can choose from (packages.sury.org). Keep 8.2: sites that were set up with
+# Studio 1.5 and older run on it until their owner picks another one.
+ARG PHP_VERSIONS="8.2 8.3 8.4 8.5"
 # --- WordPress hosting: PHP-FPM + PHP extensions WordPress uses + WP-CLI -------
 # WordPress itself (GPL) is downloaded from wordpress.org when a user sets a site up, so every
 # site starts with the current release. Each site runs its own PHP-FPM as the owner's sandbox
-# user (server/src/wordpress.ts) — the distribution's www pool is never started.
+# user, in the version chosen for it (server/src/wordpress.ts) — the distribution's www pools
+# are never started. OPcache is a package up to PHP 8.4 and part of PHP itself since 8.5.
 RUN set -eux; \
     if [ "$INSTALL_WORDPRESS" = "true" ]; then \
+      curl -fsSL https://packages.sury.org/debsuryorg-archive-keyring.deb -o /tmp/sury-keyring.deb; \
+      dpkg -i /tmp/sury-keyring.deb; \
+      rm /tmp/sury-keyring.deb; \
+      . /etc/os-release; \
+      echo "deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://packages.sury.org/php/ ${VERSION_CODENAME} main" > /etc/apt/sources.list.d/php.list; \
       apt-get update; \
-      apt-get install -y --no-install-recommends \
-        php-cli php-fpm php-mysql php-curl php-gd php-intl php-mbstring php-xml php-zip \
-        php-bcmath php-imagick php-opcache php-soap; \
+      pkgs=""; \
+      for v in $PHP_VERSIONS; do \
+        for e in cli fpm mysql curl gd intl mbstring xml zip bcmath imagick soap; do pkgs="$pkgs php$v-$e"; done; \
+        if [ -n "$(apt-cache show "php$v-opcache" 2>/dev/null)" ]; then pkgs="$pkgs php$v-opcache"; fi; \
+      done; \
+      apt-get install -y --no-install-recommends $pkgs; \
       rm -rf /var/lib/apt/lists/*; \
+      for v in $PHP_VERSIONS; do \
+        "php-fpm$v" -v; \
+        "php$v" -m > /tmp/php-modules; \
+        for m in mysqli pdo_mysql curl gd intl mbstring dom xml zip bcmath imagick soap 'Zend OPcache'; do \
+          grep -qix "$m" /tmp/php-modules || { echo "PHP $v has no $m"; exit 1; }; \
+        done; \
+      done; \
+      rm /tmp/php-modules; \
       curl -fsSL "https://github.com/wp-cli/wp-cli/releases/download/v${WP_CLI_VERSION}/wp-cli-${WP_CLI_VERSION}.phar" -o /usr/local/bin/wp; \
       curl -fsSL "https://github.com/wp-cli/wp-cli/releases/download/v${WP_CLI_VERSION}/wp-cli-${WP_CLI_VERSION}.phar.sha512" -o /tmp/wp.sha512; \
       echo "$(cat /tmp/wp.sha512)  /usr/local/bin/wp" | sha512sum -c -; \
       rm /tmp/wp.sha512; \
       chmod 755 /usr/local/bin/wp; \
-      php --version; \
-      wp --allow-root --version; \
+      for v in $PHP_VERSIONS; do "php$v" /usr/local/bin/wp --allow-root --version; done; \
     fi
 
 # =============================================================================
@@ -245,7 +277,7 @@ ENV NODE_ENV=production \
     STUDIO_HOME=/opt/studio \
     STUDIO_SYSTEM_PACKS=/opt/studio/packs
 
-ARG STUDIO_VERSION=1.4.0
+ARG STUDIO_VERSION=1.6.0
 LABEL org.opencontainers.image.title="ai-everything" \
       org.opencontainers.image.description="Self-hosted creative studio (music, 3D, images, video, games, apps, WordPress) that runs Claude Code with each user's own account. Claude Code, the Android SDK and WordPress are not included: they are downloaded at runtime from their official sources." \
       org.opencontainers.image.version="${STUDIO_VERSION}" \

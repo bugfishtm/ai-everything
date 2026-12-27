@@ -1,7 +1,9 @@
 import { ListOrdered, MessageCircleQuestionMark, Pencil, Play, Send, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { api, errMsg, type QueuedMessage } from '../api';
-import { Markdown } from './Markdown';
+import { ImageZone } from './Lightbox';
+import { Markdown, type MarkdownProject } from './Markdown';
+import { usePhone } from '../viewport';
 import { Spinner, useUi } from './ui';
 
 // ---------------------------------------------------------------------------------------------
@@ -75,6 +77,7 @@ export function SideChat({
   turns,
   setTurns,
   ask,
+  project,
   onClose,
 }: {
   chatId: number;
@@ -82,6 +85,8 @@ export function SideChat({
   setTurns: (fn: (t: SideTurn[]) => SideTurn[]) => void;
   /** a question to ask right away (from "/btw …" in the main composer); id tells repeats apart */
   ask: { text: string; id: number } | null;
+  /** its files are shown and linked in the answers */
+  project?: MarkdownProject;
   onClose: () => void;
 }) {
   const [text, setText] = useState('');
@@ -89,6 +94,7 @@ export function SideChat({
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const asked = useRef<number | null>(null);
+  const phone = usePhone();
 
   const submit = async (question: string) => {
     const qText = question.trim();
@@ -134,7 +140,7 @@ export function SideChat({
       <div className="side-chat-head">
         <MessageCircleQuestionMark size={15} />
         <b className="grow">
-          Side chat <span className="faint" style={{ fontWeight: 'normal' }}>· /btw — not part of the main chat, does not interrupt it</span>
+          Side chat <span className="faint hide-phone" style={{ fontWeight: 'normal' }}>· /btw — not part of the main chat, does not interrupt it</span>
         </b>
         {turns.length > 0 && (
           <button className="btn sm ghost" onClick={() => setTurns(() => [])} disabled={busy} title="Start the side chat over">
@@ -152,29 +158,32 @@ export function SideChat({
             project files, but changes nothing.
           </div>
         )}
-        {turns.map((t, i) => (
-          <div key={i} className="side-turn">
-            <div className="side-q">{t.q}</div>
-            {t.a !== null ? (
-              <div className="side-a">
-                <Markdown text={t.a} />
-              </div>
-            ) : t.error ? (
-              <div className="form-error small">{t.error}</div>
-            ) : (
-              <div className="faint small row" style={{ gap: 6 }}>
-                <Spinner size={12} /> Looking at the chat…
-              </div>
-            )}
-          </div>
-        ))}
+        <ImageZone className="col">
+          {turns.map((t, i) => (
+            <div key={i} className="side-turn">
+              <div className="side-q">{t.q}</div>
+              {t.a !== null ? (
+                <div className="side-a">
+                  <Markdown text={t.a} project={project} />
+                </div>
+              ) : t.error ? (
+                <div className="form-error small">{t.error}</div>
+              ) : (
+                <div className="faint small row" style={{ gap: 6 }}>
+                  <Spinner size={12} /> Looking at the chat…
+                </div>
+              )}
+            </div>
+          ))}
+        </ImageZone>
       </div>
       <div className="side-chat-input">
         <textarea
           ref={input}
           rows={1}
           className="input"
-          placeholder="Ask about this chat…  (Enter to ask, Esc to close)"
+          placeholder={phone ? 'Ask about this chat…' : 'Ask about this chat…  (Enter to ask, Esc to close)'}
+          enterKeyHint="send"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}

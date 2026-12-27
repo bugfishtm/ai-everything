@@ -3,8 +3,9 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { api, downloadUrl, errMsg, rawUrl, type FileContent } from '../api';
 import { freeSongPath } from '../daw/starter';
 import type { Catalog } from '../daw/types';
-import { basename, dirname, ext, formatBytes, viewKind } from '../util';
+import { basename, cls, dirname, ext, formatBytes, viewKind } from '../util';
 import { CodeEditor, DawEditor, ModelViewer, SceneEditor } from './lazy';
+import { ImageZone } from './Lightbox';
 import { Markdown } from './Markdown';
 import { RunResult, type RunResultData, toolActionsFor } from './RunTool';
 import { Empty, FileIcon, Spinner, useUi } from './ui';
@@ -169,9 +170,9 @@ export function FileViewer({ projectId, path, refreshKey, onDirty, onAddToLibrar
     );
   } else if (kind === 'image') {
     body = (
-      <div className="viewer-media">
-        <img src={url} alt={path} className={file.size < 20000 && e !== 'svg' ? 'pixel' : ''} />
-      </div>
+      <ImageZone className="viewer-media">
+        <img src={url} alt={path} className={cls('zoomable', file.size < 20000 && e !== 'svg' && 'pixel')} data-lightbox={url} data-name={path} title="Click to enlarge" />
+      </ImageZone>
     );
   } else if (kind === 'audio') {
     body = (
@@ -191,9 +192,9 @@ export function FileViewer({ projectId, path, refreshKey, onDirty, onAddToLibrar
     body = <ModelViewer url={url} fileName={path} projectId={projectId} onOpenFile={onOpenFile} />;
   } else if (e === 'md' && isText) {
     body = (
-      <div className="doc-pad">
-        <Markdown text={text} />
-      </div>
+      <ImageZone className="doc-pad">
+        <Markdown text={text} project={{ id: projectId, base: dirname(path) }} />
+      </ImageZone>
     );
   } else {
     body = (

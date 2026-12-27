@@ -16,6 +16,10 @@ Everything is cross-compiled on Linux; finished `.exe` files go to `exports/`.
 
 **Installers** — NSIS: write `installer.nsi`, build with `makensis installer.nsi`.
 
+**Signing** — if the user has stored a code signing certificate (`studio sign` shows it), run
+`studio sign exports/<app>.exe` (also `.msi`, `.dll`). With an installer, sign the program first,
+then build the installer and sign that as well. Never put certificates or passwords into the project.
+
 **Check your work** — Windows programs cannot run here (no Windows, no display).
 Build without warnings, put logic in a separate library and test it with
 `dotnet test` (target `net10.0`), and check the result with `file exports/*.exe`.

@@ -15,8 +15,13 @@ This project is a real WordPress site that the Studio hosts, plus the code you w
 studio wp new plugin my-plugin --name "My Plugin" --template basic      # also: settings | block | rest
 studio wp new theme my-theme --name "My Theme" --template block         # also: classic
 studio wp link            # only needed after creating a module folder by hand
-studio wp status          # is WordPress installed? address, own modules
+studio wp status          # is WordPress installed? address, PHP version, own modules
+studio wp php             # PHP versions of this Studio · studio wp php 8.4 switches the site
 ```
+
+The site, `wp` and `php` in this project all run in the PHP version of the site. Match the version
+of the server the code is made for, and switch only when the user wants it; state the lowest version
+a module needs in its header (`Requires PHP: 8.1`) and check it with `php -l`.
 
 **Work on the site** with WP-CLI inside `wordpress/`:
 

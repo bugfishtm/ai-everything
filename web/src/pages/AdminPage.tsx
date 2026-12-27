@@ -1,13 +1,14 @@
-import { AppWindow, Bot, Check, Cpu, Download, Gauge, Power, RefreshCw, Server, Shield, Smartphone, Square, Trash2, UserPlus, Users, Wrench, X } from 'lucide-react';
+import { AppWindow, Blocks, Bot, Check, Cpu, Download, Gauge, Power, RefreshCw, Server, Shield, Smartphone, Square, Trash2, UserPlus, Users, Wrench, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket } from '../ws';
 import { Navigate } from 'react-router-dom';
-import { api, errMsg, type Hosting, type PlanLimits, type Service, type Site, type Tool, type User } from '../api';
+import { api, errMsg, type Hosting, type PhpVersions, type PlanLimits, type Service, type Site, type Tool, type User, type WordPressInfo } from '../api';
 import { ServiceBadge } from '../components/ServicePanel';
 import { SiteBadge } from '../components/SitePanel';
 import { AgentsAdminCard } from '../components/AgentsAdmin';
 import { HttpsAdminCard, InstructionsAdminCard } from '../components/AdminExtras';
 import { Modal, Spinner, useUi } from '../components/ui';
+import { phpLabel } from '../components/WordPressPanel';
 import { useStudio } from '../store';
 import { timeAgo } from '../util';
 
@@ -295,6 +296,7 @@ export function AdminPage() {
       <InstructionsAdminCard />
       <ServersAdminCard />
       <SitesAdminCard />
+      <WordPressAdminCard />
       <HttpsAdminCard />
       <UsageAdminCard />
       <AndroidSdkCard />
@@ -738,6 +740,99 @@ function ServersAdminCard() {
               ))}
             </tbody>
           </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type AdminWordPress = WordPressInfo & { projectName: string; owner: string; address: string | null };
+
+/** The PHP version new WordPress sites start with, and which version every site runs on. */
+function WordPressAdminCard() {
+  const ui = useUi();
+  const [data, setData] = useState<{ available: boolean; reason: string; php: PhpVersions; sites: AdminWordPress[] } | null>(null);
+  const load = useCallback(() => {
+    api<{ available: boolean; reason: string; php: PhpVersions; sites: AdminWordPress[] }>('/admin/wordpress')
+      .then(setData)
+      .catch((err) => ui.toast(errMsg(err), 'error'));
+  }, [ui]);
+  useEffect(() => load(), [load]);
+
+  const setDefault = async (version: string) => {
+    try {
+      const r = await api<{ php: PhpVersions }>('/admin/wordpress/settings', { method: 'PUT', body: { phpDefault: version } });
+      setData((d) => d && { ...d, php: r.php });
+      ui.toast(`New WordPress sites start with PHP ${r.php.default}`);
+    } catch (err) {
+      ui.toast(errMsg(err), 'error');
+    }
+  };
+  return (
+    <div className="card">
+      <div className="card-head">
+        <Blocks size={18} color="var(--accent)" />
+        <h2 className="grow">WordPress</h2>
+        <button className="btn sm ghost" onClick={load} title="Refresh">
+          <RefreshCw size={14} />
+        </button>
+      </div>
+      <div className="card-body stack">
+        {!data && <Spinner />}
+        {data && !data.available && <div className="muted small">{data.reason}</div>}
+        {data?.available && (
+          <>
+            <div className="field" style={{ marginTop: 0, maxWidth: 420 }}>
+              <label className="label" htmlFor="php-default">
+                PHP version of new sites
+              </label>
+              <select id="php-default" className="select" value={data.php.default} onChange={(e) => void setDefault(e.target.value)}>
+                {data.php.versions.map((v) => (
+                  <option key={v.version} value={v.version}>
+                    {phpLabel(v)}
+                  </option>
+                ))}
+              </select>
+              <div className="hint">Existing sites keep their version; their owners change it in the WordPress tab of the project (Tools).</div>
+            </div>
+            {!data.sites.length && <div className="muted small">No WordPress site has been set up yet.</div>}
+            {data.sites.length > 0 && (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="table small">
+                  <thead>
+                    <tr>
+                      <th>Site</th>
+                      <th>Owner</th>
+                      <th>WordPress</th>
+                      <th>PHP</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.sites.map((s) => (
+                      <tr key={s.id}>
+                        <td>
+                          {s.projectName}
+                          {s.address && <div className="faint mono">{s.address}</div>}
+                        </td>
+                        <td>{s.owner}</td>
+                        <td>{s.version ?? '—'}</td>
+                        <td>
+                          {s.phpVersion}{' '}
+                          {(s.phpSupport === 'ended' || s.phpSupport === 'soon') && (
+                            <span className={`badge ${s.phpSupport === 'ended' ? 'danger' : 'warn'}`} title={`Security updates until ${s.phpSecurityUntil}`}>
+                              {s.phpSupport === 'ended' ? 'no security updates' : 'ends soon'}
+                            </span>
+                          )}
+                        </td>
+                        <td>{s.state === 'ready' ? (s.desired === 'running' ? 'online' : 'switched off') : s.state}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

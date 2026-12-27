@@ -37,6 +37,9 @@ recipes, products) or data for apps → `rest`. A design for the whole site → 
 - Blocks: attributes in `block.json`; `edit` and `save` must match; dynamic content →
   `"render": "file:./render.php"` instead of `save`. Raise the version in `index.asset.php`
   when the script changes.
+- PHP: write for the version the code will run on (`studio wp status` shows the site's) and state the
+  lowest one it needs in the header (`Requires PHP:`). To try another: `studio wp php <version>`,
+  test, and switch back.
 - Themes: colours, fonts and spacing belong in `theme.json`; templates in `templates/*.html`,
   shared pieces in `parts/*.html`.
 

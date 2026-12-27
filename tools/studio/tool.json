@@ -118,6 +118,14 @@
     {
       "usage": "studio wp export <slug> · studio wp log [--tail N] · studio wp login-url [--to /wp-admin/…] · studio wp link · studio wp restart",
       "description": "installable zip of an own module, the PHP error log, a signed-in admin address for checks, re-link modules, restart PHP"
+    },
+    {
+      "usage": "studio wp php [version]",
+      "description": "PHP versions of this Studio and the one the site runs; with a version: switch the site (site, wp and php change together)"
+    },
+    {
+      "usage": "studio sign [<file.apk|.aab|.exe|.dll|.msi>] [--out <file>] [--key \"Name\"]",
+      "description": "sign an app with the user's own key (kept by the Studio, never visible here); without a file: which keys there are"
     }
   ],
   "mcp": {

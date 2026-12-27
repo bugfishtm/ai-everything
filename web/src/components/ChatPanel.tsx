@@ -18,9 +18,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent,
 import { Link } from 'react-router-dom';
 import { api, errMsg, upload, type Area, type Chat, type ChatEvent, type PermRequest, type PlanLimits, type Project, type QueuedMessage, type Skill } from '../api';
 import { useProviderName, useStudio } from '../store';
+import { splitAttachments } from '../util';
+import { usePhone } from '../viewport';
 import { socket } from '../ws';
 import { QueueList, SideChat, type SideTurn } from './ChatExtras';
-import { Markdown } from './Markdown';
+import { Attachments, ImageZone } from './Lightbox';
+import { Markdown, type MarkdownProject } from './Markdown';
+import { MenuButton } from './Shell';
 import { summarize, ToolCall, type ToolBlock, type ToolResult } from './ToolCall';
 import { Empty, Spinner, useUi } from './ui';
 
@@ -91,6 +95,7 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
   const { claude, limits, agents } = useStudio();
   const providerName = useProviderName();
   const casual = variant === 'casual';
+  const phone = usePhone();
   // the AI for the next new chat: the project's, else the user's default
   const [nextProvider, setNextProvider] = useState<string>('');
   const [chats, setChats] = useState<Chat[]>([]);
@@ -173,6 +178,9 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
     (p: string) => (project.dir && p.startsWith(project.dir + '/') ? p.slice(project.dir.length + 1) : p),
     [project.dir],
   );
+
+  /** pictures and files the AI mentions belong to this project */
+  const files = useMemo<MarkdownProject>(() => ({ id: project.id, dir: project.dir }), [project.id, project.dir]);
 
   // ---- chats ------------------------------------------------------------------
   const loadChats = useCallback(async () => {
@@ -455,13 +463,17 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
     return m;
   }, [events]);
 
+  /** what the message being written has attached — shown above the field */
+  const attached = useMemo(() => splitAttachments(text).files, [text]);
+
   const notConnected = provider === 'claude' ? !!claude && !claude.loggedIn : agentInfo?.status?.connected === false;
   const empty = !loadingEvents && events.length === 0 && !running;
 
   return (
     <div className="chat">
       <div className="chat-head">
-        <select className="select" style={{ maxWidth: 340, height: 30 }} value={chatId ?? ''} onChange={(e) => setChatId(Number(e.target.value) || null)}>
+        {casual && <MenuButton />}
+        <select className="select chat-pick" value={chatId ?? ''} onChange={(e) => setChatId(Number(e.target.value) || null)}>
           {!chats.length && <option value="">New chat</option>}
           {chats.map((c) => (
             <option key={c.id} value={c.id}>
@@ -471,7 +483,7 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
           ))}
         </select>
         <button className="btn sm" onClick={() => void newChat().catch((err) => ui.toast(errMsg(err), 'error'))} title={`Start a new conversation with ${providerName(newProvider)}`}>
-          <MessageSquarePlus size={14} /> New chat
+          <MessageSquarePlus size={14} /> <span className="hide-phone">New chat</span>
         </button>
         {readyAgents.length > 0 && (
           <select
@@ -501,7 +513,7 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
               onClick={() => setSideOpen((o) => !o)}
               title="Side chat (/btw): ask about this chat without adding to it or interrupting it"
             >
-              <MessageCircleQuestionMark size={14} /> Side chat
+              <MessageCircleQuestionMark size={14} /> <span className="hide-phone">Side chat</span>
             </button>
             <button className="btn sm ghost icon" onClick={renameChat} title="Rename">
               <Pencil size={14} />
@@ -514,14 +526,14 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
         <span className="spacer" />
         {headerExtra}
         {chat && chat.totalCostUsd > 0 && (
-          <span className="faint small" title="Total API cost reported by the AI for this chat (subscription plans are not billed per token)">
+          <span className="faint small hide-phone" title="Total API cost reported by the AI for this chat (subscription plans are not billed per token)">
             ${chat.totalCostUsd.toFixed(3)}
           </span>
         )}
       </div>
 
       <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
-        <div className="chat-inner">
+        <ImageZone className="chat-inner">
           {notConnected && (
             <div className="notice info">
               <KeyRound size={18} />
@@ -548,11 +560,11 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
               </Empty>
             ))}
           {events.map((ev) => (
-            <EventView key={ev.id} ev={ev} results={results} running={running} projectId={project.id} rel={rel} onOpenHistory={onOpenHistory} ai={ai} />
+            <EventView key={ev.id} ev={ev} results={results} running={running} projectId={project.id} files={files} rel={rel} onOpenHistory={onOpenHistory} ai={ai} />
           ))}
           {running && draft && (
             <div className="msg-assistant draft">
-              <Markdown text={draft} />
+              <Markdown text={draft} project={files} />
             </div>
           )}
           {running && (
@@ -565,7 +577,7 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
             </div>
           )}
           {chatId && <QueueList chatId={chatId} queue={queue} paused={queuePaused} running={running} ai={ai} />}
-        </div>
+        </ImageZone>
       </div>
 
       <div className="composer-wrap">
@@ -577,6 +589,7 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
               turns={sideByChat[chat.id] ?? []}
               setTurns={(fn) => setSideByChat((m) => ({ ...m, [chat.id]: fn(m[chat.id] ?? []) }))}
               ask={sideAsk}
+              project={files}
               onClose={() => {
                 setSideOpen(false);
                 setSideAsk(null);
@@ -621,12 +634,22 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
               </div>
             </div>
           )}
+          {attached.length > 0 && (
+            <ImageZone>
+              <Attachments projectId={project.id} files={attached} />
+            </ImageZone>
+          )}
           <div className="composer-box">
             <textarea
               ref={textarea}
               rows={1}
+              enterKeyHint="send"
               placeholder={
-                running
+                phone
+                  ? running
+                    ? `Next message to ${ai}…`
+                    : `Message ${ai}…`
+                  : running
                   ? `${ai} is working — Enter queues your next message (it is sent when this turn is done) · /btw asks on the side`
                   : casual
                     ? `Message ${ai}…  (Enter to send, Shift+Enter for a new line)`
@@ -648,15 +671,15 @@ export function ChatPanel({ project, area, initialPrompt, onOpenHistory, variant
                   disabled={!text.trim()}
                   title={`Queue this message: ${ai} answers it when the current turn is done, without interrupting it`}
                 >
-                  {sending ? <Spinner size={14} /> : <ListPlus size={14} />} Queue
+                  {sending ? <Spinner size={14} /> : <ListPlus size={14} />} <span className="hide-phone">Queue</span>
                 </button>
                 <button className="btn danger" onClick={stop} title={`Stop ${ai} (queued messages then wait until you continue them)`}>
-                  <Square size={14} /> Stop
+                  <Square size={14} /> <span className="hide-phone">Stop</span>
                 </button>
               </>
             ) : (
-              <button className="btn primary" onClick={send} disabled={!text.trim()}>
-                {sending ? <Spinner size={14} /> : <Send size={14} />} Send
+              <button className="btn primary" onClick={send} disabled={!text.trim()} title="Send" aria-label="Send">
+                {sending ? <Spinner size={14} /> : <Send size={14} />} <span className="hide-phone">Send</span>
               </button>
             )}
           </div>
@@ -682,6 +705,7 @@ function EventView({
   results,
   running,
   projectId,
+  files,
   rel,
   onOpenHistory,
   ai,
@@ -690,6 +714,7 @@ function EventView({
   results: Map<string, ToolResult>;
   running: boolean;
   projectId: number;
+  files: MarkdownProject;
   rel: (p: string) => string;
   onOpenHistory: () => void;
   /** name of the chat's AI */
@@ -697,7 +722,8 @@ function EventView({
 }) {
   const p = ev.payload ?? {};
   switch (ev.kind) {
-    case 'user':
+    case 'user': {
+      const msg = splitAttachments(p.text ?? '');
       return (
         <div className="msg-user">
           {p.skill && (
@@ -705,16 +731,18 @@ function EventView({
               <GraduationCap size={12} /> {p.skill}
             </span>
           )}
-          {p.text}
+          {msg.text}
+          <Attachments projectId={projectId} files={msg.files} className={msg.text ? undefined : 'alone'} />
         </div>
       );
+    }
     case 'assistant':
       return (
         <div className={p.parent ? 'msg-sub col' : 'col'} style={{ gap: 8 }}>
           {(p.blocks ?? []).map((b: { type: string; text?: string } & ToolBlock, i: number) =>
             b.type === 'text' ? (
               <div key={i} className="msg-assistant">
-                <Markdown text={b.text ?? ''} />
+                <Markdown text={b.text ?? ''} project={files} />
               </div>
             ) : b.type === 'tool_use' ? (
               <ToolCall key={i} block={b} result={results.get(b.id)} running={running} projectId={projectId} rel={rel} />
