@@ -19,7 +19,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useCallback, useRef, useState, type DragEvent, type MouseEvent as RMouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent, type MouseEvent as RMouseEvent } from 'react';
 import { api, downloadUrl, errMsg, upload, type SignResult, type TreeNode } from '../api';
 import { cls, dirname, formatBytes } from '../util';
 import { ContextMenu, FileIcon, Spinner, useUi, type MenuItem } from './ui';
@@ -39,6 +39,21 @@ interface Picked {
   file: File;
   path: string;
 }
+
+/** Content of a folder that was loaded on its own: when it was opened, or with “Show more”. */
+interface Loaded {
+  children: TreeNode[];
+  more: number;
+  /** how many entries were asked for */
+  limit: number;
+  error?: string;
+}
+/** as DIR_PAGE and TREE_MAX of the server */
+const PAGE = 1000;
+const MAX_SHOWN = 20_000;
+
+/** A long list of upload errors does not fit into a notice. */
+const someErrors = (errors: string[]) => [...errors.slice(0, 5), ...(errors.length > 5 ? [`… and ${errors.length - 5} more`] : [])].join('\n');
 
 async function filesFromDrop(dt: DataTransfer): Promise<Picked[]> {
   const entries = [...dt.items].map((i) => i.webkitGetAsEntry?.()).filter((e): e is FileSystemEntry => !!e);
@@ -64,7 +79,8 @@ async function filesFromDrop(dt: DataTransfer): Promise<Picked[]> {
 export function FileTree({ projectId, tree, loading, selected, onOpen, onRefresh, onAddToLibrary, onDeleted }: Props) {
   const ui = useUi();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['src', 'exports', 'assets']));
-  const [lazy, setLazy] = useState<Record<string, TreeNode[]>>({});
+  const [loaded, setLoaded] = useState<Record<string, Loaded>>({});
+  const [loadingMore, setLoadingMore] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; node: TreeNode | null } | null>(null);
   const [drop, setDrop] = useState(false);
   const [uploading, setUploading] = useState<number | null>(null);
@@ -72,26 +88,84 @@ export function FileTree({ projectId, tree, loading, selected, onOpen, onRefresh
   const folderInput = useRef<HTMLInputElement>(null);
   const uploadDir = useRef('');
 
-  const toggle = useCallback(
-    async (node: TreeNode) => {
-      const open = !expanded.has(node.path);
-      setExpanded((s) => {
-        const n = new Set(s);
-        if (open) n.add(node.path);
-        else n.delete(node.path);
-        return n;
-      });
-      if (open && node.lazy && !lazy[node.path]) {
-        try {
-          const r = await api<{ tree: TreeNode }>(`/projects/${projectId}/tree?path=${encodeURIComponent(node.path)}`);
-          setLazy((l) => ({ ...l, [node.path]: r.tree.children ?? [] }));
-        } catch (err) {
-          ui.toast(errMsg(err), 'error');
-        }
+  const loadDir = useCallback(
+    async (path: string, limit: number): Promise<Loaded> => {
+      try {
+        const r = await api<{ tree: TreeNode }>(`/projects/${projectId}/tree?path=${encodeURIComponent(path)}&limit=${limit}`);
+        return { children: r.tree.children ?? [], more: r.tree.more ?? 0, limit };
+      } catch (err) {
+        return { children: [], more: 0, limit, error: errMsg(err) };
       }
     },
-    [expanded, lazy, projectId, ui],
+    [projectId],
   );
+
+  const toggle = (node: TreeNode) => {
+    const open = !expanded.has(node.path);
+    setExpanded((s) => {
+      const n = new Set(s);
+      if (open) n.add(node.path);
+      else n.delete(node.path);
+      return n;
+    });
+    // opening it again tries again
+    if (open && loaded[node.path]?.error) {
+      setLoaded((l) => {
+        const { [node.path]: _failed, ...rest } = l;
+        return rest;
+      });
+    }
+  };
+
+  // Folders the server did not send the content of are loaded once they are open and in view —
+  // however they were opened (a click, an upload into them, or open from the start like src/).
+  const pending = useRef(new Set<string>());
+  useEffect(() => {
+    const walk = (nodes: TreeNode[]) => {
+      for (const n of nodes) {
+        if (n.type !== 'dir' || !expanded.has(n.path)) continue;
+        const children = loaded[n.path]?.children ?? n.children;
+        if (children) walk(children);
+        else if (n.lazy && !pending.current.has(n.path)) {
+          pending.current.add(n.path);
+          void loadDir(n.path, PAGE).then((r) => {
+            pending.current.delete(n.path);
+            setLoaded((l) => ({ ...l, [n.path]: r }));
+          });
+        }
+      }
+    };
+    walk(loaded['']?.children ?? tree?.children ?? []);
+  }, [tree, expanded, loaded, loadDir]);
+
+  // The project changed: what was loaded separately is old now, too.
+  const current = useRef({ expanded, loaded });
+  useEffect(() => {
+    current.current = { expanded, loaded };
+  });
+  useEffect(() => {
+    let stale = false;
+    const { expanded: open, loaded: had } = current.current;
+    const paths = Object.keys(had);
+    if (!tree || !paths.length) return;
+    const keep = paths.filter((p) => p === '' || (open.has(p) && !had[p].error));
+    void Promise.all(keep.map(async (p) => [p, await loadDir(p, had[p].limit)] as const)).then((fresh) => {
+      if (stale) return;
+      const next = Object.fromEntries(fresh.filter(([, r]) => !r.error)); // (an error: the folder is gone)
+      setLoaded((l) => ({ ...Object.fromEntries(Object.entries(l).filter(([p]) => !paths.includes(p))), ...next }));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [tree, loadDir]);
+
+  const showMore = async (path: string, shown: number) => {
+    setLoadingMore(path);
+    const r = await loadDir(path, Math.min(MAX_SHOWN, Math.max(PAGE, shown) * 2));
+    setLoadingMore(null);
+    if (r.error) ui.toast(r.error, 'error');
+    else setLoaded((l) => ({ ...l, [path]: r }));
+  };
 
   const doUpload = async (files: Picked[], dir: string) => {
     if (!files.length) return;
@@ -100,7 +174,7 @@ export function FileTree({ projectId, tree, loading, selected, onOpen, onRefresh
     setUploading(0);
     try {
       const r = await upload<{ saved: string[]; errors: string[] }>(`/projects/${projectId}/upload?dir=${encodeURIComponent(dir)}`, form, setUploading);
-      if (r.errors.length) ui.toast(r.errors.join('\n'), 'error');
+      if (r.errors.length) ui.toast(someErrors(r.errors), 'error');
       if (r.saved.length) ui.toast(`Uploaded ${r.saved.length} file${r.saved.length === 1 ? '' : 's'}`);
       if (dir) setExpanded((s) => new Set(s).add(dir));
       onRefresh();
@@ -287,10 +361,26 @@ export function FileTree({ projectId, tree, loading, selected, onOpen, onRefresh
     setMenu({ x: e.clientX, y: e.clientY, node });
   };
 
+  /** the last line of a folder that has more entries than are shown */
+  const renderMore = (path: string, shown: number, more: number, depth: number) =>
+    more > 0 && (
+      <div className="faint small" style={{ padding: `3px 6px 5px ${30 + depth * 14}px` }}>
+        {more.toLocaleString()} more{' '}
+        {shown < MAX_SHOWN ? (
+          <button className="btn ghost sm" disabled={loadingMore !== null} onClick={() => void showMore(path, shown)}>
+            {loadingMore === path && <Spinner size={12} />} Show more
+          </button>
+        ) : (
+          '— use the Shell tab for a folder this large'
+        )}
+      </div>
+    );
+
   const renderNodes = (nodes: TreeNode[], depth: number) =>
     nodes.map((n) => {
       const open = expanded.has(n.path);
-      const children = n.children ?? lazy[n.path];
+      const own = loaded[n.path];
+      const children = own?.children ?? n.children;
       return (
         <div key={n.path}>
           <div
@@ -315,12 +405,15 @@ export function FileTree({ projectId, tree, loading, selected, onOpen, onRefresh
           {n.type === 'dir' && open && (
             <div>
               {children ? renderNodes(children, depth + 1) : <div className="faint small" style={{ paddingLeft: 30 + depth * 14 }}>loading…</div>}
-              {children && !children.length && <div className="faint small" style={{ paddingLeft: 34 + depth * 14 }}>empty</div>}
+              {children && !children.length && <div className="faint small" style={{ paddingLeft: 34 + depth * 14 }}>{own?.error ? `could not be opened: ${own.error}` : 'empty'}</div>}
+              {children && renderMore(n.path, children.length, own ? own.more : (n.more ?? 0), depth + 1)}
             </div>
           )}
         </div>
       );
     });
+
+  const rootNodes = loaded['']?.children ?? tree?.children ?? [];
 
   const onDrop = async (e: DragEvent) => {
     e.preventDefault();
@@ -381,7 +474,14 @@ export function FileTree({ projectId, tree, loading, selected, onOpen, onRefresh
         onDragLeave={() => setDrop(false)}
         onDrop={onDrop}
       >
-        {tree?.children ? renderNodes(tree.children, 0) : <div className="faint small" style={{ padding: 12 }}>loading…</div>}
+        {tree?.children ? (
+          <>
+            {renderNodes(rootNodes, 0)}
+            {renderMore('', rootNodes.length, loaded[''] ? loaded[''].more : (tree.more ?? 0), 0)}
+          </>
+        ) : (
+          <div className="faint small" style={{ padding: 12 }}>{loading ? 'loading…' : 'The files could not be loaded — use the refresh button above to try again.'}</div>
+        )}
         <div className="faint small" style={{ padding: '14px 10px' }}>
           Drop files here to upload
         </div>

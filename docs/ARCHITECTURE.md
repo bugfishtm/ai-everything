@@ -93,6 +93,10 @@ tini ─ node server (root)
   --session-id|--resume <uuid> --mcp-config <file> --append-system-prompt <studio prompt>`
   with the prompt on stdin. JSON lines become `chat_events` rows and WebSocket messages
   (text deltas stream live). After the process ends a git checkpoint is committed.
+* **Queue**: a message sent while the AI works waits in `chat_queue` (up to 20 per chat) and becomes the
+  next turn when the current one has ended well; a stopped or failed turn, or a restart, pauses the queue.
+* **Side chat** (`claude/side.ts`, `/btw`): a question about a chat, answered in a throwaway session from a
+  summary of the conversation, with Read, Grep and Glob only. Nothing of it reaches the main chat.
 * **Live activity**: partial stream events become `chat.activity` messages — tool input as it is
   generated (`input_json_delta`: file path, size, last lines of the content), thinking,
   `system/api_retry`, `thinking_tokens`, compaction — so long steps are visible.
@@ -134,7 +138,13 @@ revoked when the process ends):
 | `POST /agent/library` | CLI, MCP — save project files as an asset (user tar → library) |
 | `POST /agent/permission` | MCP permission bridge (long poll) |
 | `GET /agent/skills[?all=1]`, `GET /agent/skills/:name`, `POST /agent/skills` | CLI — list / read a skill, save a SKILL.md as the user's own |
+| `POST /agent/packs/install` | CLI — install a folder of the project as a personal pack |
+| `GET /agent/services`, `POST /agent/services/deploy`, `GET …/:id/logs`, `PUT …/:id/env` … | CLI — the project's Node.js servers |
+| `GET·PATCH /agent/site`, `POST /agent/site/publish`, `…/domains`, `…/check` | CLI — the project's website |
 | `POST /agent/site/tls` | CLI — certificates of the project's website (`studio site cert [issue]`) |
+| `GET·POST /agent/releases` | CLI — numbered releases |
+| `GET·POST /agent/sign` | CLI — sign an app with the user's key |
+| `GET /agent/wordpress`, `POST /agent/wordpress/{modules,link,export,login,restart,php}`, `GET …/log` | CLI — the project's WordPress |
 
 ## Servers of projects (`server/src/services.ts`)
 
@@ -204,7 +214,8 @@ The website server listens a second time with TLS (`SITES_TLS_LISTEN_PORT` 8443,
   Off until an admin accepts the CA's terms (Admin → HTTPS, or `ACME_AGREE_TOS=yes`). The
   challenge is answered by the plain-HTTP website server at `/.well-known/acme-challenge/<token>`
   (before the HTTPS redirect). One request at a time; failures back off 5 min → 24 h with the
-  CA's message kept for the owner; renewal 30 days before expiry (checked every 10 minutes).
+  CA's message kept for the owner; renewal when a third of the lifetime, at most 30 days, is left
+  (checked every 10 minutes).
   Only hosts of **live** websites are requested, names a public CA cannot validate are refused early.
 * **Own certificate**: PEM chain + key (optional passphrase) are parsed with `crypto.X509Certificate`,
   must match each other, cover the host and be valid; the key is normalised to PKCS#8. Only the
@@ -275,7 +286,8 @@ the user's own password is not kept.
   never through arguments.
 * **How**: APK — `zipalign` + `apksigner` of the installed Android SDK, else Debian's; the signature is
   verified against the stored fingerprint. AAB — old signatures are removed, then `jarsigner`.
-  EXE/DLL/MSI — `osslsigncode` with an RFC 3161 timestamp (`SIGN_TIMESTAMP_URL`).
+  EXE/DLL/MSI — `osslsigncode` with an RFC 3161 timestamp (`SIGN_TIMESTAMP_URL`); afterwards the hash and
+  the certificate in the signature are checked, too.
 * **When**: `POST /projects/:id/sign` (file tree), `studio sign` (`/agent/sign`), and after every AI
   turn (`hooks.onTurnFinished`) for apps in `exports/` that are unsigned or carry Android's debug
   certificate. Files signed by somebody else are left alone; a file that changes while it is signed
@@ -292,6 +304,18 @@ compresses larger messages.
 
 `web/src/viewport.ts` keeps the layout inside the visible area (`--app-h`, `--app-top`) when the
 keyboard covers a part of the page, and sets `html.kb-open`.
+
+## Files and history (`server/src/lib/userfs.ts`, `server/src/git.ts`)
+
+* **File tree** (`GET /projects/:id/tree`): listed level by level up to 4,000 entries, so the upper levels
+  are always complete. A folder that does not fit any more, and heavy ones like `node_modules`, come
+  back as `lazy` and are loaded with `?path=` when they are opened; of a folder with more than 1,000
+  entries the first ones are sent, `more` says how many are left and `?limit=` (up to 20,000) asks for them.
+* **Upload** (`POST /projects/:id/upload`): up to 20,000 files, streamed to eight writers at a time that run
+  as the owner; while many files wait the browser is slowed down instead of filling the memory.
+* **Checkpoints** (`checkpoint()`): `git add -A` and a commit as the owner. A lock file older than an hour,
+  left by a git that was killed, is removed; a fresh one is answered with 409. Changes that cannot be
+  saved are an error, never silence — `restore()` saves first and stops when that fails.
 
 ## Versioning (`server/src/releases.ts`)
 
@@ -353,6 +377,9 @@ Claude Code keeps its native integration (`claude/runner.ts`, stream-json). Ever
 ## Website ↔ server
 
 * REST under `/api` (JSON; mutating requests need header `x-studio: 1` + same origin).
+* `GET /api/meta` is public: name, version, whether people may register, and the legal links
+  (`settings` keys, else `IMPRESSUM_URL` / `PRIVACY_URL`; only http and https addresses). `LegalBar.tsx`
+  shows them below every page, the login included.
 * One WebSocket `/ws` per tab: topics `chat:<id>` / `project:<id>`, terminal frames,
   permission requests/replies, `claude.changed`.
 * Previews: `/preview/<signed token>/<path>` — served as the owner, with
@@ -362,9 +389,11 @@ Claude Code keeps its native integration (`claude/runner.ts`, stream-json). Ever
 
 ## Database
 
-`users`, `sessions` (sha256 of the cookie token), `settings`, `claude_connections`
+`users`, `user_recovery_codes` (two-step sign-in, keyed hashes), `sessions` (sha256 of the cookie token), `settings`, `claude_connections`
 (encrypted secret + hint, last rate-limit status, account-extras switch), `projects` (+ JSON
 settings), `chats` (Claude session uuid), `chat_events` (JSON payloads, large outputs truncated),
+`chat_queue` (waiting messages), `agent_keys`, `agent_prefs` (other AIs), `signing_keys` (encrypted), `services`
+(servers of projects), `sites`, `site_domains` (websites),
 `assets` (+ JSON file list), `usage_runs` (one row per AI run — Claude or another provider),
 `tls_hosts` (certificate per host), `skills`, `skill_prefs`, `user_instructions`,
 `project_releases` (numbered releases), `wordpress_sites` (one WordPress per project).

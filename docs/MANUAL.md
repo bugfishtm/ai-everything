@@ -42,7 +42,7 @@ itself), all toolchains and the database. People log in, connect
 
 ## The idea
 
-1. **Areas** — Music · Image · 3D Models · Video · JS Games · Android Apps · Windows Software · Web Apps · Anything Else — and **Chat** for casual conversations (no project needed; Claude can read attachments and search the web).
+1. **Areas** — Music · Image · 3D Models · Video · JS Games · Android Apps · Windows Software · Web Apps · WordPress · Anything Else — and **Chat** for casual conversations (no project needed; Claude can read attachments and search the web).
 2. **Projects** — a folder (git repo) per project with a `CLAUDE.md` for its area; every Claude turn is saved as a restorable version.
 3. **Text first** — songs are `*.song.yaml`, 3D scenes `*.scene.yaml`, … Claude (and you) write text, the Studio software renders it. Claude cannot hear or see directly, so every render returns **numbers and a preview image** it checks before answering.
    Songs also open in a **visual DAW** on the website (arrangement, piano roll, drum grid, mixer, live playback, MIDI/WAV/MP3/stems export) — every click is written back into the same YAML, so you and Claude keep working on one file.
@@ -61,7 +61,7 @@ docker compose up -d --build
 That's all — no `.env` needed (copy `.env.example` to `.env` to change port, limits or the image
 build). The first build takes 10–30 minutes. On the first start the Studio downloads Claude Code
 from npm (about 300 MB, a minute — Admin → Claude Code shows it). Open **http://localhost:8080** —
-the first account becomes admin. Then: **Account & Claude** → sign in to Claude Code;
+the first account becomes admin. Then: **Account & AI** → sign in to Claude Code;
 **Admin → Android SDK** → install it if you want Android apps (you accept Google's license there).
 
 Without Compose, the same image runs with plain Docker (or from Docker Hub — see
@@ -69,15 +69,15 @@ Without Compose, the same image runs with plain Docker (or from Docker Hub — s
 
 ```bash
 docker build -t ai-everything .
-docker run -d --name ai-everything -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 --shm-size=1g \
-  --restart unless-stopped -v studio-data:/data -v studio-db:/var/lib/mysql ai-everything
+docker run -d --name ai-everything -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 \
+  -p 127.0.0.1:8443:8443 --shm-size=1g --restart unless-stopped -v studio-data:/data -v studio-db:/var/lib/mysql ai-everything
 ```
 
 ### Data — two Docker volumes
 
 | Volume | Mounted at | Content |
 |--------|-----------|---------|
-| `studio-data` | `/data` | `projects/<user>/<project>/` (git repos) · `library/` (assets + Global Space) · `packs/` (`global/`, `users/<id>/`) · `home/<id>/` (each user's Claude Code login, caches) · `sdk/` (Claude Code, Android SDK — downloaded at runtime) · `home/.studio/` (generated secrets) |
+| `studio-data` | `/data` | `projects/<user>/<project>/` (git repos) · `library/` (assets + Global Space) · `packs/` (`global/`, `users/<id>/`) · `home/<id>/` (each user's Claude Code login, caches) · `sdk/` (Claude Code, Android SDK — downloaded at runtime) · `services/`, `sites/`, `wordpress/` (deployed servers, published websites, WordPress runtimes) · `home/.studio/` (generated secrets) |
 | `studio-db` | `/var/lib/mysql` | the built-in database (MariaDB, MySQL compatible) — users, projects, chats, library, usage |
 
 The database runs inside the container and is reachable only through its Unix socket (no port).
@@ -343,6 +343,10 @@ file from one of the tool's templates — it opens ready to Check and Render; so
 3D scenes in the 3D editor (both keep a **Code** view of the same text). Typing `/` in the chat
 lists your skills.
 
+**Large projects.** The Files list always shows the upper folders. Folders with more than 1,000 entries show
+the first ones and **Show more**; folders that do not fit into the first list load when you open them.
+One upload takes up to 20,000 files; an asset of the library up to 2,000.
+
 **Finding projects.** The area pages and **Projects** list your projects as cards or as a
 **list with details** (version, website/servers, chats, opened, created). Search, sort (last
 opened, last changed, name, newest, oldest, version), **pin** the ones you work on to the top and
@@ -388,9 +392,9 @@ title bar shows or hides the key bar, also on a computer.
 - **Skills** are know-how for recurring tasks: a name, one sentence on *when to use it* and the
   instructions (a `SKILL.md`). The AI sees names and descriptions and reads a skill when a task
   matches; you call one yourself by starting a message with `/name` (type `/` in a chat for the
-  list). Fifteen are built in — song production, mixing, picture design, video editing, stick
-  animation, music videos, game polish and assets, 3D models, publishing a website, code review,
-  bug fixing, handover, and
+  list). Sixteen are built in — song production, mixing, picture design, video editing, stick
+  animation, music videos, game polish and assets, 3D models, publishing a website, WordPress plugins and
+  themes, code review, bug fixing, handover, simple explanations (only as `/explain-simply`), and
   `make-skill`, which turns what you just did into a new skill (“remember how to do this”).
 - On the **Skills & instructions** page you write, import/export, switch off and **publish** skills
   to the Global Space; other people add the ones they want (admins mark them as reviewed).
@@ -451,7 +455,7 @@ the **domain** of the request; the Studio's own website keeps its port.
 - **HTTPS — one certificate per domain, built in.** A third port (container 8443 — **443** on a
   web server) serves the same websites with TLS; the certificate is chosen by the domain (SNI).
   Per domain, in the Website tab: **automatic** (Let's Encrypt or another ACME authority — requested
-  once the domain points here, renewed 30 days before it expires, retried with growing pauses
+  once the domain points here, renewed when a third of its lifetime — at most 30 days — is left, retried with growing pauses
   and a readable error when DNS or port 80 is not ready), **your own** (paste or upload the PEM
   certificate + key; checked against the domain, the key stored encrypted), **self-signed**, or
   **off**; plus *redirect HTTP → HTTPS* and *HSTS* per domain. Claude sees and repairs it with
@@ -526,7 +530,8 @@ On your own computer, with Java installed (not in a project — its history keep
 `keytool -genkeypair -v -keystore release.jks -alias release -keyalg RSA -keysize 4096 -validity 10000`.
 
 A self-signed Windows certificate does not stop SmartScreen warnings; that takes one from a
-certificate authority. Settings: `SIGN_LIMIT_MB` (1024), `SIGN_TIMESTAMP_URL`.
+certificate authority. Those mostly keep the key on a USB token or in a cloud service today: such a
+key cannot be exported as a `.pfx`, so the Studio cannot sign with it. Settings: `SIGN_LIMIT_MB` (1024), `SIGN_TIMESTAMP_URL`.
 
 ## Android SDK — newest version, license accepted by you
 
@@ -576,6 +581,9 @@ IPv6 — a certificate authority checks a domain that has an AAAA record over IP
   `UPDATE users SET totp_secret_enc = NULL, totp_enabled_at = NULL, totp_last_step = NULL,
   totp_failed_count = 0 WHERE username = '<user>'; DELETE FROM user_recovery_codes WHERE user_id =
   (SELECT id FROM users WHERE username = '<user>');` in its SQL client).
+- **Impressum and privacy policy**: enter their addresses under Admin → Legal links (or
+  `IMPRESSUM_URL` / `PRIVACY_URL`). They are linked at the bottom of every page of the Studio and at
+  the login. Websites your users publish are their own pages and need their own links.
 - **Backups**: `./scripts/backup.sh` (the database including the WordPress sites' databases,
   and the data volume). Keep the data volume's `home/.studio/app-secret` — or set `APP_SECRET`
   — or stored keys and certificates cannot be read after a restore.

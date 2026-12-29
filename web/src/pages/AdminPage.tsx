@@ -1,8 +1,8 @@
-import { AppWindow, Blocks, Bot, Check, Cpu, Download, Gauge, Power, RefreshCw, Server, Shield, Smartphone, Square, Trash2, UserPlus, Users, Wrench, X } from 'lucide-react';
+import { AppWindow, Blocks, Bot, Check, Cpu, Download, Gauge, Power, RefreshCw, Save, Scale, Server, Shield, Smartphone, Square, Trash2, UserPlus, Users, Wrench, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket } from '../ws';
 import { Navigate } from 'react-router-dom';
-import { api, errMsg, type Hosting, type PhpVersions, type PlanLimits, type Service, type Site, type Tool, type User, type WordPressInfo } from '../api';
+import { api, errMsg, type Hosting, type LegalLinks, type PhpVersions, type PlanLimits, type Service, type Site, type Tool, type User, type WordPressInfo } from '../api';
 import { ServiceBadge } from '../components/ServicePanel';
 import { SiteBadge } from '../components/SitePanel';
 import { AgentsAdminCard } from '../components/AgentsAdmin';
@@ -33,6 +33,7 @@ export function AdminPage() {
   const { user } = useStudio();
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [registration, setRegistration] = useState<'open' | 'closed' | null>(null);
+  const [legal, setLegal] = useState<LegalLinks | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -40,11 +41,12 @@ export function AdminPage() {
     try {
       const [u, s, sys] = await Promise.all([
         api<{ users: AdminUser[] }>('/admin/users'),
-        api<{ registration: 'open' | 'closed' }>('/admin/settings'),
+        api<{ registration: 'open' | 'closed' } & LegalLinks>('/admin/settings'),
         api<SystemInfo>('/admin/system'),
       ]);
       setUsers(u.users);
       setRegistration(s.registration);
+      setLegal((cur) => cur ?? { impressumUrl: s.impressumUrl, privacyUrl: s.privacyUrl });
       setSystem(sys);
     } catch (err) {
       ui.toast(errMsg(err), 'error');
@@ -220,6 +222,8 @@ export function AdminPage() {
         </div>
       </div>
 
+      <LegalLinksCard saved={legal} onSaved={setLegal} />
+
       <div className="card">
         <div className="card-head">
           <Cpu size={18} />
@@ -320,6 +324,80 @@ interface SdkInfo {
   };
   plan: { cmdlineToolsUrl: string; packages: string[]; source: string } | null;
   planError?: string;
+}
+
+/** Impressum and privacy policy of whoever runs this Studio: linked at the login and on every page. */
+function LegalLinksCard({ saved, onSaved }: { saved: LegalLinks | null; onSaved: (l: LegalLinks) => void }) {
+  const ui = useUi();
+  const { refreshMeta } = useStudio();
+  const [draft, setDraft] = useState<LegalLinks | null>(null);
+  const [busy, setBusy] = useState(false);
+  const value = draft ?? saved ?? { impressumUrl: '', privacyUrl: '' };
+  const changed = !!draft && !!saved && (draft.impressumUrl.trim() !== saved.impressumUrl || draft.privacyUrl.trim() !== saved.privacyUrl);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await api<LegalLinks>('/admin/settings', { method: 'PUT', body: value });
+      onSaved({ impressumUrl: r.impressumUrl, privacyUrl: r.privacyUrl });
+      setDraft(null);
+      await refreshMeta();
+      ui.toast('Legal links saved');
+    } catch (err) {
+      ui.toast(errMsg(err).replace(/^(impressumUrl|privacyUrl): /, (_m, k: string) => (k === 'privacyUrl' ? 'Privacy policy: ' : 'Impressum: ')), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const field = (key: keyof LegalLinks, label: string, placeholder: string) => (
+    <div className="field grow" style={{ marginTop: 0, minWidth: 220 }}>
+      <label className="label" htmlFor={`legal-${key}`}>
+        {label}
+      </label>
+      <input
+        id={`legal-${key}`}
+        className="input"
+        type="url"
+        inputMode="url"
+        maxLength={500}
+        spellCheck={false}
+        disabled={!saved}
+        placeholder={placeholder}
+        value={value[key]}
+        onChange={(e) => setDraft({ ...value, [key]: e.target.value })}
+      />
+    </div>
+  );
+
+  return (
+    <form
+      className="card"
+      id="legal"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (changed && !busy) void save();
+      }}
+    >
+      <div className="card-head">
+        <Scale size={18} />
+        <h2 className="grow">Legal links</h2>
+        <button className="btn sm primary" disabled={!changed || busy}>
+          {busy ? <Spinner size={14} /> : <Save size={14} />} Save
+        </button>
+      </div>
+      <div className="card-body stack">
+        <p className="muted small">
+          Your impressum and your privacy policy. The links are shown at the bottom of every page and at the login, also to visitors without an account. An empty
+          field shows no link.
+        </p>
+        <div className="row wrap" style={{ gap: 14, alignItems: 'flex-start' }}>
+          {field('impressumUrl', 'Impressum', 'https://example.com/impressum')}
+          {field('privacyUrl', 'Privacy policy', 'https://example.com/privacy')}
+        </div>
+      </div>
+    </form>
+  );
 }
 
 function AndroidSdkCard() {

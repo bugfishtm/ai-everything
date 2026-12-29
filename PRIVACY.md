@@ -19,6 +19,6 @@ For information about GitHub's own data handling, see GitHub's Privacy Statement
 
 Everything Studio is self-hosted: it runs on the server of whoever installs it, and the accounts, projects, chats and files of its users are stored there. The project owner of this repository has no access to an installation and receives no data from it. Whoever operates an installation is responsible for the personal data processed on it.
 
-An installation contacts third parties only for what its operator and users set up: the AI providers its users connect with their own accounts, the package sources it downloads software from (npm, wordpress.org, Google's Android SDK repository), and the certificate authority when automatic certificates are switched on.
+An installation contacts third parties only for what its operator and users set up: the AI providers its users connect with their own accounts, the package sources it downloads software from (npm, wordpress.org, Google's Android SDK repository), the certificate authority when automatic certificates are switched on, and a public time server when a user signs a Windows program (it receives a hash of the file, never the file itself; `SIGN_TIMESTAMP_URL` changes the server or switches this off).
 
 🐟 Bugfish

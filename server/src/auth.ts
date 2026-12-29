@@ -8,7 +8,7 @@ import { config } from './config.js';
 import { exec, q1 } from './db.js';
 import { hashPassword, randomToken, sha256, verifyPassword } from './lib/crypto.js';
 import { HttpError, isPrivateAddress, parse } from './lib/http.js';
-import { registrationOpen } from './settings.js';
+import { legalLinks, registrationOpen } from './settings.js';
 import {
   disableTwoFactor,
   finishSetup,
@@ -258,6 +258,7 @@ authRouter.get('/meta', async (req, res) => {
     version: config.version,
     hasUsers,
     registrationOpen: await registrationOpen(),
+    legal: await legalLinks(),
     /** the first account is created from outside the private network: the setup code is asked for */
     setupCode: !hasUsers && setupCodeNeeded(req),
   });

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { LegalBar } from './components/LegalBar';
 import { Shell } from './components/Shell';
 import { Empty, Spinner } from './components/ui';
 import { AccountPage } from './pages/AccountPage';
@@ -43,37 +44,40 @@ function NotFound() {
 
 export function App() {
   return (
-    <Routes>
-      <Route path="/login" element={<LoginPage />} />
-      <Route
-        path="/p/:projectId"
-        element={
-          <RequireAuth>
-            <ProjectPage />
-          </RequireAuth>
-        }
-      />
-      <Route
-        element={
-          <RequireAuth>
-            <Shell />
-          </RequireAuth>
-        }
-      >
-        <Route index element={<Dashboard />} />
-        <Route path="chat" element={<ChatPage />} />
-        <Route path="area/:areaId" element={<AreaPage />} />
-        <Route path="projects" element={<ProjectsPage />} />
-        <Route path="library" element={<LibraryPage key="mine" scope="mine" />} />
-        <Route path="global" element={<LibraryPage key="global" scope="global" />} />
-        <Route path="packs" element={<PacksPage />} />
-        <Route path="servers" element={<ServicesPage />} />
-        <Route path="websites" element={<WebsitesPage />} />
-        <Route path="skills" element={<SkillsPage />} />
-        <Route path="account" element={<AccountPage />} />
-        <Route path="admin" element={<AdminPage />} />
-        <Route path="*" element={<NotFound />} />
-      </Route>
-    </Routes>
+    <>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route
+          path="/p/:projectId"
+          element={
+            <RequireAuth>
+              <ProjectPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          element={
+            <RequireAuth>
+              <Shell />
+            </RequireAuth>
+          }
+        >
+          <Route index element={<Dashboard />} />
+          <Route path="chat" element={<ChatPage />} />
+          <Route path="area/:areaId" element={<AreaPage />} />
+          <Route path="projects" element={<ProjectsPage />} />
+          <Route path="library" element={<LibraryPage key="mine" scope="mine" />} />
+          <Route path="global" element={<LibraryPage key="global" scope="global" />} />
+          <Route path="packs" element={<PacksPage />} />
+          <Route path="servers" element={<ServicesPage />} />
+          <Route path="websites" element={<WebsitesPage />} />
+          <Route path="skills" element={<SkillsPage />} />
+          <Route path="account" element={<AccountPage />} />
+          <Route path="admin" element={<AdminPage />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Routes>
+      <LegalBar />
+    </>
   );
 }

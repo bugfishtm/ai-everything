@@ -277,7 +277,7 @@ ENV NODE_ENV=production \
     STUDIO_HOME=/opt/studio \
     STUDIO_SYSTEM_PACKS=/opt/studio/packs
 
-ARG STUDIO_VERSION=1.6.0
+ARG STUDIO_VERSION=1.7.0
 LABEL org.opencontainers.image.title="ai-everything" \
       org.opencontainers.image.description="Self-hosted creative studio (music, 3D, images, video, games, apps, WordPress) that runs Claude Code with each user's own account. Claude Code, the Android SDK and WordPress are not included: they are downloaded at runtime from their official sources." \
       org.opencontainers.image.version="${STUDIO_VERSION}" \

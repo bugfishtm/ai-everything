@@ -374,6 +374,9 @@ libraryRouter.post('/library/from-project', async (req, res) => {
   res.status(201).json({ asset: publicAsset(asset) });
 });
 
+/** files of one uploaded asset */
+const MAX_FILES = 2000;
+
 libraryRouter.post('/library/upload', async (req, res) => {
   const id = shortId('ast');
   const root = filesDir(id);
@@ -382,7 +385,10 @@ libraryRouter.post('/library/upload', async (req, res) => {
   const limit = config.limits.uploadMb * 1024 * 1024;
   try {
     await new Promise<void>((resolve, reject) => {
-      const bb = busboy({ headers: req.headers, preservePath: true, limits: { fileSize: limit, files: 2000 } });
+      const bb = busboy({ headers: req.headers, preservePath: true, limits: { fileSize: limit, files: MAX_FILES } });
+      // (without this the asset would be saved with the rest of its files missing)
+      bb.on('filesLimit', () => reject(new HttpError(413, `An asset can have up to ${MAX_FILES} files — upload it as a zip instead`)));
+      req.on('close', () => !req.complete && reject(new HttpError(400, 'The upload was interrupted')));
       const pending: Promise<void>[] = [];
       bb.on('field', (name, val) => (fields[name] = val));
       bb.on('file', (_f, stream, info) => {
@@ -400,7 +406,10 @@ libraryRouter.post('/library/upload', async (req, res) => {
             await new Promise<void>((res2, rej2) => {
               const out = fs.createWriteStream(target, { flags: 'wx' });
               stream.on('limit', () => rej2(new HttpError(413, `${info.filename} is larger than ${config.limits.uploadMb} MB`)));
-              out.on('error', rej2);
+              out.on('error', (err) => {
+                stream.resume(); // the upload goes on after this file, or it would never end
+                rej2((err as NodeJS.ErrnoException).code === 'EEXIST' ? new HttpError(400, `${info.filename} is in the upload twice`) : err);
+              });
               out.on('finish', () => res2());
               stream.pipe(out);
             });

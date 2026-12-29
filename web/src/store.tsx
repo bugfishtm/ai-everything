@@ -4,6 +4,7 @@ import { socket } from './ws';
 
 interface StudioState {
   meta: Meta | null;
+  refreshMeta: () => Promise<void>;
   user: User | null;
   loading: boolean;
   areas: Area[];
@@ -35,6 +36,19 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [limits, setLimits] = useState<PlanLimits | null>(null);
   const [cli, setCli] = useState<CliStatus | null>(null);
   const [agents, setAgents] = useState<AgentsData | null>(null);
+
+  const refreshMeta = useCallback(async () => {
+    try {
+      setMeta(await api<Meta>('/meta'));
+    } catch {
+      /* server down */
+    }
+  }, []);
+
+  const appName = meta?.appName;
+  useEffect(() => {
+    if (appName) document.title = appName;
+  }, [appName]);
 
   const refreshUser = useCallback(async () => {
     try {
@@ -96,18 +110,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     (async () => {
-      try {
-        setMeta(await api<Meta>('/meta'));
-      } catch {
-        /* server down */
-      }
+      await refreshMeta();
       await refreshUser();
       setLoading(false);
     })();
     const onUnauthorized = () => setUser(null);
     window.addEventListener('studio:unauthorized', onUnauthorized);
     return () => window.removeEventListener('studio:unauthorized', onUnauthorized);
-  }, [refreshUser]);
+  }, [refreshMeta, refreshUser]);
 
   useEffect(() => {
     if (!user) return;
@@ -145,7 +155,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   return (
     <Ctx.Provider
-      value={{ meta, user, loading, areas, claude, limits, refreshLimits, cli, refreshCli, agents, refreshAgents, setUser, refreshUser, refreshAreas, refreshClaude, logout }}
+      value={{ meta, refreshMeta, user, loading, areas, claude, limits, refreshLimits, cli, refreshCli, agents, refreshAgents, setUser, refreshUser, refreshAreas, refreshClaude, logout }}
     >
       {children}
     </Ctx.Provider>

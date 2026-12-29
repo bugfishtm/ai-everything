@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import multiprocessing as mp
+import multiprocessing.pool
 import os
 import re
 import shutil
@@ -1170,6 +1171,12 @@ def _frame_job(job: tuple) -> bytes:
     return img.tobytes()
 
 
+def _frame_jobs(jobs: list) -> list[bytes]:
+    """Some frames in one message (imap's own `chunksize` returns a plain generator, which cannot wait
+    with a timeout)."""
+    return [_frame_job(job) for job in jobs]
+
+
 def _slot_job(job: tuple) -> bytes:
     """A spawned worker (Windows) renders frame i into shared-memory block k: only a few bytes go through
     the pipe. Whole frames (11 MB in a message of 4) through Windows pipes failed under load (WinError
@@ -1196,6 +1203,24 @@ def _short(e: BaseException, n: int = 300) -> str:
     return text if len(text) <= n else text[:n] + " …"
 
 
+class _WatchedPool(mp.pool.Pool):
+    """A pool that remembers every worker it started. Python replaces a dead worker silently, within
+    milliseconds: the lock it held stays locked and the frame it was drawing never comes."""
+
+    def __init__(self, jobs: int, method: str, **kw):
+        self.jobs = jobs
+        self.started: list = []
+        super().__init__(jobs, context=mp.get_context(method), **kw)
+
+    def Process(self, ctx, *args, **kw):  # noqa: N802  (the name multiprocessing uses)
+        w = ctx.Process(*args, **kw)
+        self.started.append(w)
+        return w
+
+    def worker_died(self) -> bool:
+        return len(self.started) > self.jobs or any(w.exitcode is not None for w in self.started)
+
+
 def _await(get, pool, index: int, limit: float):
     """get(timeout) of a pool result, watched: when it does not come within `limit` seconds, when the
     pool's result thread has died or a worker process has died (the pool starts a new one, but the frame
@@ -1208,7 +1233,7 @@ def _await(get, pool, index: int, limit: float):
             handler = getattr(pool, "_result_handler", None)
             if handler is not None and not handler.is_alive():
                 raise _PoolStopped(index, "the pool's result thread stopped") from None
-            if any(w.exitcode is not None for w in getattr(pool, "_stickman_workers", ())):
+            if pool.worker_died():
                 raise _PoolStopped(index, "a worker process died") from None
             if time.monotonic() - start > limit:
                 raise _PoolStopped(index, f"no frame from the worker processes for {limit:.0f}s") from None
@@ -1222,8 +1247,11 @@ def _await(get, pool, index: int, limit: float):
 
 def _fork_frames(pool, it, n: int, limit: float):
     """The frames from forked workers, in order (raw bytes through the pipe), watched."""
-    for i in range(n):
-        yield _await(it.next, pool, i, limit)
+    done = 0
+    while done < n:
+        for data in _await(it.next, pool, done, limit):
+            yield data
+            done += 1
 
 
 def _slot_frames(pool, slots: list, rest: list, frame_size: int, limit: float, first_extra: float):
@@ -1262,7 +1290,7 @@ def _stop_pool(pool) -> None:
     th.start()
     th.join(8)
     if th.is_alive():
-        for w in list(getattr(pool, "_pool", []) or []):
+        for w in list(pool.started):
             try:
                 w.kill()
             except Exception:  # noqa: BLE001
@@ -1385,9 +1413,9 @@ def render_video(scene: Scene, out: Path, *, t0: float, t1: float, fps: int, sca
         # the workers are forked BEFORE ffmpeg starts: otherwise they would inherit its input pipe
         # and ffmpeg would wait forever for the end of the video
         if jobs > 1 and len(times) > 8 and "fork" in mp.get_all_start_methods():
-            pool = mp.get_context("fork").Pool(jobs)
-            pool._stickman_workers = list(pool._pool)  # type: ignore[attr-defined]
-            frames_from_pool = _fork_frames(pool, pool.imap(_frame_job, rest, chunksize=4), len(rest), max(30.0, 100 * per_frame))
+            pool = _WatchedPool(jobs, "fork")
+            groups = [rest[k:k + 4] for k in range(0, len(rest), 4)]
+            frames_from_pool = _fork_frames(pool, pool.imap(_frame_jobs, groups), len(rest), max(30.0, 100 * per_frame))
         elif jobs > 1 and len(times) >= 90 and _spawn_ok() and getattr(scene, "path", None) and Path(scene.path).is_file():
             # no fork (Windows): workers that load the scene file themselves and hand each frame over in
             # shared memory; if they fail, the main process renders alone
@@ -1397,10 +1425,9 @@ def render_video(scene: Scene, out: Path, *, t0: float, t1: float, fps: int, sca
                 n = min(jobs, 8)
                 n_slots = max(n + 1, min(2 * n + 2, (512 << 20) // max(1, frame_size)))
                 slots = [shared_memory.SharedMemory(create=True, size=frame_size) for _ in range(n_slots)]
-                pool = mp.get_context("spawn").Pool(n, initializer=_spawn_init,
-                                                    initargs=(str(Path(scene.path).resolve()), _fingerprint(scene), r.ss, r.scale, fps, fdir,
-                                                              [sl.name for sl in slots]))
-                pool._stickman_workers = list(pool._pool)  # type: ignore[attr-defined]
+                pool = _WatchedPool(n, "spawn", initializer=_spawn_init,
+                                    initargs=(str(Path(scene.path).resolve()), _fingerprint(scene), r.ss, r.scale, fps, fdir,
+                                              [sl.name for sl in slots]))
                 # starting a worker loads Python, the plugins and the scene: the first frame may take longer
                 frames_from_pool = _slot_frames(pool, slots, rest, frame_size, max(30.0, 25 * per_frame), 120.0)
             except Exception as e:  # noqa: BLE001
@@ -1419,6 +1446,10 @@ def render_video(scene: Scene, out: Path, *, t0: float, t1: float, fps: int, sca
                     for data in frames_from_pool:
                         yield data
                         done += 1
+                    # not needed any more — and a worker that replaced a dead one was forked after ffmpeg
+                    # started: it holds ffmpeg's input open, which would then wait for ever for the end
+                    _stop_pool(pool)
+                    pool = None
                 except _PoolStopped as e:
                     # what was rendered stays; the rest is rendered here (the tool says so)
                     msg = (f"parallel rendering stopped at frame {done + 2} of {len(times)} ({e}); "

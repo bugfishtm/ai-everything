@@ -11,7 +11,7 @@ session's system prompt, and its `bin/` commands are on the PATH.
 | `studio-image` | **pictures from text** — pictures (`*.image.yaml`) → PNG/JPG/WebP/ICO in several sizes + preview + report; shapes, SVG paths, text, textures, pixel art, masks, blend modes, filters; analyses / converts / packs images; shape/filter/texture plugins |
 | `studio-video` | **videos from text** — timelines (`*.video.yaml`) → MP4 (+ GIF/WebM, .srt) + contact sheet; video files, stills with zoom/pan, title cards, stick scenes, pictures, songs; transitions, overlays, subtitles, ducking; transition/generator plugins |
 | `studio-stickman` | **animation from text** — scenes (`*.stick.yaml`) → MP4 with sound effects (+ GIF/WebM, sprite sheets) + contact sheets (close-ups, onion skin) + a text view of any moment; planted-feet walking, strikes that land, blocks, falls, climbing; poses, actions, props, camera, speech bubbles, beats of a song; pose/action/prop/fx/backdrop/sound/particle plugins |
-| `studio` | library, packs, skills, servers and websites CLI (`studio lib|packs|skill|service|site …`) and the `studio` MCP server (library/packs tools, permission bridge) |
+| `studio` | CLI for library, packs, skills, servers, websites, releases, WordPress and app signing (`studio lib|packs|skill|service|site|release|wp|sign …`) and the `studio` MCP server (library/packs tools, permission bridge) |
 | `browser` | `studio-browser`: headless Chromium screenshots, console, DOM |
 
 All of them follow the same contract — see [docs/SOFTWARE.md](../docs/SOFTWARE.md). Shared picture
@@ -59,7 +59,7 @@ tools/
 
 | Field | Meaning |
 |-------|---------|
-| `areas` | area ids (`music image model3d video game android windows web general`) or `"*"` |
+| `areas` | area ids (`music image model3d video game android windows web wordpress general`) or `"*"` |
 | `packTypes` | pack types the tool consumes (shown on the website) |
 | `commands` | shown on the website and in Claude's system prompt |
 | `formats` | the text formats the tool owns |

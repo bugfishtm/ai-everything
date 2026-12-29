@@ -16,7 +16,7 @@ one with `studio skill save`), switch built-in ones off, and publish their own t
 name: weekly-report                 # a-z, 0-9, - — the folder name wins for built-in skills
 title: Weekly report                # display name (default: the first # heading)
 description: Use when the user asks for the weekly report or a status mail for the team — collects the changes of the week and writes them in the house style.
-areas: [general, web]               # optional: only offered in these areas (music image model3d video game android windows web general chat)
+areas: [general, web]               # optional: only offered in these areas (music image model3d video game android windows web wordpress general chat)
 auto: true                          # false = never offered to the AI by itself, only on /weekly-report
 ---
 
@@ -49,6 +49,7 @@ auto: true                          # false = never offered to the AI by itself,
 | `model-3d` | models with studio-3d |
 | `game-polish`, `game-assets` | browser games |
 | `publish-website` | websites, domains, HTTPS |
+| `wordpress-module` | WordPress plugins, themes and blocks |
 | `code-review`, `fix-bug`, `project-handover` | any software project |
 | `make-skill` | turning a workflow into a new skill |
 | `explain-simply` | only on `/explain-simply` |

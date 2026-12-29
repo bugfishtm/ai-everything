@@ -1,17 +1,23 @@
 import { ArrowLeft, LogIn, ShieldCheck, UserPlus } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError, errMsg, type LoginResult, type User } from '../api';
 import { AreaIcon, Spinner, useUi } from '../components/ui';
 import { useStudio } from '../store';
 
 export function LoginPage() {
-  const { user, meta, setUser } = useStudio();
+  const { user, meta, refreshMeta, setUser } = useStudio();
   const ui = useUi();
   const nav = useNavigate();
   const loc = useLocation();
   const firstRun = meta && !meta.hasUsers;
-  const [mode, setMode] = useState<'login' | 'register'>(firstRun ? 'register' : 'login');
+  const canRegister = firstRun || meta?.registrationOpen;
+  const [chosen, setMode] = useState<'login' | 'register'>('login');
+  // (`meta` may arrive after the first render, and changes: the first account exists now, registration was closed)
+  const mode = firstRun ? 'register' : canRegister ? chosen : 'login';
+  useEffect(() => {
+    void refreshMeta();
+  }, [refreshMeta]);
   const [login, setLogin] = useState('');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
@@ -29,7 +35,6 @@ export function LoginPage() {
   // only complete codes are sent: every attempt counts against the account
   const codeComplete = useRecovery ? code.replace(/[^a-z0-9]/gi, '').length === 12 : code.replace(/\s/g, '').length === 6;
   if (user) return <Navigate to={from} replace />;
-  const canRegister = firstRun || meta?.registrationOpen;
 
   const backToPassword = () => {
     setTicket(null);

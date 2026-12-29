@@ -51,7 +51,7 @@ echo "3/6  Building the new image and creating the container + volumes (first bu
 docker compose build studio
 docker compose up --no-start studio
 image="$(docker compose images -q studio | head -1)"
-[ -n "$image" ] || image="${STUDIO_IMAGE:-ai-everything:latest}"
+[ -n "$image" ] || image="${STUDIO_IMAGE:-bugfishtm/ai-everything:latest}"
 
 echo "4/6  Copying projects, library, packs, homes and SDKs into the data volume …"
 docker run --rm --entrypoint bash -v "${project}_studio-data:/new" -v "$old:/old:ro" \

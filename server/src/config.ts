@@ -31,11 +31,14 @@ const homesDir = str('HOMES_DIR', path.join(dataDir, 'home'));
 
 export const config = {
   appName: str('APP_NAME', 'Everything Studio'),
-  version: '1.6.0',
+  version: '1.7.0',
   port: int('PORT', 8080),
   host: str('HOST', '0.0.0.0'),
   /** Optional public URL (https://studio.example.com). Used for Origin checks behind proxies. */
   publicUrl: str('PUBLIC_URL', ''),
+  /** legal links on every page and at the login, until an admin sets them on the website (settings.ts) */
+  impressumUrl: str('IMPRESSUM_URL', ''),
+  privacyUrl: str('PRIVACY_URL', ''),
   trustProxy: bool('TRUST_PROXY', false),
   /** auto = Secure cookie when the request arrived over https */
   cookieSecure: str('COOKIE_SECURE', 'auto') as 'auto' | 'true' | 'false',

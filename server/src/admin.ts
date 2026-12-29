@@ -14,7 +14,7 @@ import { isolation, removeSysUser, sysUserFor } from './lib/system.js';
 import { assetRoot } from './library.js';
 import { reloadPacks } from './packs.js';
 import { setServicesOwnerDisabled } from './services.js';
-import { getSetting, setSetting } from './settings.js';
+import { getSetting, legalLinks, setSetting, webAddress } from './settings.js';
 import { disableTwoFactor } from './twofactor.js';
 import { allTools, detectToolchains, getToolchains, loadTools, publicTool } from './tools.js';
 import { createUser, emailSchema, getUser, listUsers, passwordSchema, publicUser, usernameSchema } from './users.js';
@@ -137,14 +137,24 @@ adminRouter.delete('/admin/users/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+const studioSettings = async () => ({ registration: await getSetting('registration', config.registrationDefault), ...(await legalLinks()) });
+
 adminRouter.get('/admin/settings', async (_req, res) => {
-  res.json({ registration: await getSetting('registration', config.registrationDefault) });
+  res.json(await studioSettings());
 });
 
+const linkField = z
+  .string()
+  .max(500)
+  .refine((v) => webAddress(v) !== null, 'enter a web address like https://example.com/impressum (or leave it empty)')
+  .transform((v) => webAddress(v) ?? '')
+  .optional();
+
+/** Only what is sent changes. */
 adminRouter.put('/admin/settings', async (req, res) => {
-  const body = parse(z.object({ registration: z.enum(['open', 'closed']) }), req.body);
-  await setSetting('registration', body.registration);
-  res.json({ registration: body.registration });
+  const body = parse(z.object({ registration: z.enum(['open', 'closed']).optional(), impressumUrl: linkField, privacyUrl: linkField }), req.body);
+  for (const [k, v] of Object.entries(body)) if (v !== undefined) await setSetting(k, v);
+  res.json(await studioSettings());
 });
 
 adminRouter.get('/admin/system', async (_req, res) => {

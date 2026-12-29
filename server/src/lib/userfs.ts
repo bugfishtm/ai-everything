@@ -45,8 +45,10 @@ export interface TreeNode {
   size?: number;
   mtime?: number;
   children?: TreeNode[];
-  /** directory not expanded (heavy or too deep) — load lazily */
+  /** directory not expanded (heavy, too deep, or the listing is full) — load it when it is opened */
   lazy?: boolean;
+  /** entries of this directory that are not in `children` (very large folders) */
+  more?: number;
 }
 
 const HEAVY_DIRS = new Set([
@@ -54,54 +56,22 @@ const HEAVY_DIRS = new Set([
   'obj', 'build', 'target', '.next', '.parcel-cache', '.turbo',
 ]);
 
-export async function listTree(root: string, rel = '', maxDepth = 8, maxEntries = 4000): Promise<{ node: TreeNode; truncated: boolean }> {
+/** Entries of one folder that are sent at once; the rest is counted in `more`. */
+export const DIR_PAGE = 1000;
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/**
+ * Lists level by level, so a big project always shows its upper levels completely: a folder that
+ * does not fit into `maxEntries` any more is not dropped but marked `lazy`, and its content is
+ * loaded when it is opened. (Going into the first folder first would let one folder with thousands
+ * of files push every file and folder after it out of the list.)
+ */
+export async function listTree(
+  root: string,
+  rel = '',
+  { maxDepth = 8, maxEntries = 4000, perDir = DIR_PAGE, startLimit = perDir }: { maxDepth?: number; maxEntries?: number; perDir?: number; startLimit?: number } = {},
+): Promise<{ node: TreeNode; truncated: boolean }> {
   const start = resolveIn(root, rel);
-  let count = 0;
-  let truncated = false;
-
-  async function walk(abs: string, depth: number): Promise<TreeNode[]> {
-    let entries: import('node:fs').Dirent[];
-    try {
-      entries = await fsp.readdir(abs, { withFileTypes: true });
-    } catch {
-      return [];
-    }
-    entries.sort((a, b) => {
-      const ad = a.isDirectory() ? 0 : 1;
-      const bd = b.isDirectory() ? 0 : 1;
-      return ad - bd || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
-    });
-    const out: TreeNode[] = [];
-    for (const e of entries) {
-      if (count >= maxEntries) {
-        truncated = true;
-        break;
-      }
-      if (e.name === '.git' && e.isDirectory()) continue; // history is shown in the History tab
-      count++;
-      const childAbs = path.join(abs, e.name);
-      const p = relOf(root, childAbs);
-      if (e.isSymbolicLink()) {
-        out.push({ name: e.name, path: p, type: 'link' });
-      } else if (e.isDirectory()) {
-        if (HEAVY_DIRS.has(e.name) || depth >= maxDepth) out.push({ name: e.name, path: p, type: 'dir', lazy: true });
-        else out.push({ name: e.name, path: p, type: 'dir', children: await walk(childAbs, depth + 1) });
-      } else if (e.isFile()) {
-        let size: number | undefined;
-        let mtime: number | undefined;
-        try {
-          const st = await fsp.lstat(childAbs);
-          size = st.size;
-          mtime = st.mtimeMs;
-        } catch {
-          /* vanished */
-        }
-        out.push({ name: e.name, path: p, type: 'file', size, mtime });
-      }
-    }
-    return out;
-  }
-
   const st = await fsp.lstat(start).catch(() => null);
   if (!st || !st.isDirectory()) throw new HttpError(404, 'directory not found');
   // lstat only looks at the last part of the path: a link further up ("l -> /", then l/data/home)
@@ -109,11 +79,52 @@ export async function listTree(root: string, rel = '', maxDepth = 8, maxEntries 
   const realRoot = await fsp.realpath(root).catch(() => root);
   const realStart = await fsp.realpath(start).catch(() => null);
   if (!realStart || (realStart !== realRoot && !realStart.startsWith(realRoot + path.sep))) throw new HttpError(404, 'directory not found');
-  const children = await walk(start, rel ? 1 : 0);
-  return {
-    node: { name: rel ? path.basename(start) : '', path: rel ? relOf(root, start) : '', type: 'dir', children },
-    truncated,
-  };
+
+  const node: TreeNode = { name: rel ? path.basename(start) : '', path: rel ? relOf(root, start) : '', type: 'dir' };
+  let count = 0;
+  let truncated = false;
+  const queue: { node: TreeNode; abs: string; depth: number }[] = [{ node, abs: start, depth: rel ? 1 : 0 }];
+  for (let i = 0; i < queue.length; i++) {
+    const { node: dir, abs, depth } = queue[i];
+    const first = i === 0;
+    if (!first && count >= maxEntries) {
+      dir.lazy = truncated = true;
+      continue;
+    }
+    // (.git: history is shown in the History tab)
+    const entries = (await fsp.readdir(abs, { withFileTypes: true }).catch(() => [])).filter(
+      (e) => (e.isDirectory() && e.name !== '.git') || e.isFile() || e.isSymbolicLink(),
+    );
+    const limit = first ? startLimit : perDir;
+    if (!first && count + Math.min(entries.length, limit) > maxEntries) {
+      dir.lazy = truncated = true;
+      continue;
+    }
+    entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || byName.compare(a.name, b.name));
+    if (entries.length > limit) {
+      dir.more = entries.length - limit;
+      truncated = true;
+      entries.length = limit;
+    }
+    count += entries.length;
+    dir.children = await Promise.all(
+      entries.map(async (e): Promise<TreeNode> => {
+        const childAbs = path.join(abs, e.name);
+        const child: TreeNode = { name: e.name, path: relOf(root, childAbs), type: e.isSymbolicLink() ? 'link' : e.isDirectory() ? 'dir' : 'file' };
+        if (child.type === 'file') {
+          const s = await fsp.lstat(childAbs).catch(() => null); // null: vanished
+          if (s) Object.assign(child, { size: s.size, mtime: s.mtimeMs });
+        }
+        return child;
+      }),
+    );
+    for (const child of dir.children) {
+      if (child.type !== 'dir') continue;
+      if (HEAVY_DIRS.has(child.name) || depth >= maxDepth) child.lazy = true;
+      else queue.push({ node: child, abs: path.join(abs, child.name), depth: depth + 1 });
+    }
+  }
+  return { node, truncated };
 }
 
 // ---------------------------------------------------------------------------

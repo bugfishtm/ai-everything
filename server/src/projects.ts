@@ -13,6 +13,7 @@ import { HttpError, intParam, notFound, parse, wildcard } from './lib/http.js';
 import { isProbablyText, mimeFor } from './lib/mime.js';
 import { type SysUser, ensureSysUser, runAsChecked } from './lib/system.js';
 import {
+  DIR_PAGE,
   listTree,
   relOf,
   resolveIn,
@@ -436,10 +437,18 @@ projectsRouter.delete('/projects/:id', async (req, res) => {
 });
 
 // ---- files -------------------------------------------------------------------
+/** the longest list of one folder a browser can still show */
+const TREE_MAX = 20_000;
+/** files of one upload, and how many of them are written at the same time (a process each) */
+const UPLOAD_FILES = 20_000;
+const UPLOAD_WRITERS = 8;
+
 projectsRouter.get('/projects/:id/tree', async (req, res) => {
   const { dir } = await loadOwnedProject(req.user!, intParam(req.params.id));
   const rel = typeof req.query.path === 'string' ? req.query.path : '';
-  const { node, truncated } = await listTree(dir, rel, rel ? 3 : 8);
+  // "Show more" in a very large folder asks for a longer list of that folder
+  const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit ?? ''), 10) || DIR_PAGE, DIR_PAGE), TREE_MAX);
+  const { node, truncated } = await listTree(dir, rel, { maxDepth: rel ? 3 : 8, startLimit: limit });
   res.json({ tree: node, truncated });
 });
 
@@ -515,12 +524,31 @@ projectsRouter.post('/projects/:id/upload', async (req, res) => {
   await new Promise<void>((resolve, reject) => {
     let bb: busboy.Busboy;
     try {
-      bb = busboy({ headers: req.headers, preservePath: true, limits: { fileSize: limit, files: 2000 } });
+      bb = busboy({ headers: req.headers, preservePath: true, limits: { fileSize: limit, files: UPLOAD_FILES } });
     } catch (err) {
       reject(new HttpError(400, (err as Error).message));
       return;
     }
     const pending: Promise<void>[] = [];
+    // a folder with thousands of small files must not start thousands of processes at once: files
+    // wait for a free writer, and with many of them waiting the browser waits, too
+    const waiting: (() => Promise<void>)[] = [];
+    let active = 0;
+    let held = false;
+    const writeNext = () => {
+      while (active < UPLOAD_WRITERS && waiting.length) {
+        active++;
+        const job = waiting.shift()!().finally(() => {
+          active--;
+          writeNext();
+        });
+        pending.push(job);
+      }
+      if (held && waiting.length < 50) {
+        held = false;
+        req.pipe(bb);
+      }
+    };
     const writing = new Map<import('node:child_process').ChildProcess, string>();
     // the browser went away mid-upload: busboy would wait for the rest for ever
     req.on('close', () => {
@@ -530,6 +558,7 @@ projectsRouter.post('/projects/:id/upload', async (req, res) => {
         void userRemove(su, target).catch(() => {});
       }
       writing.clear();
+      waiting.length = 0;
       reject(new HttpError(400, 'The upload was interrupted'));
     });
     bb.on('file', (_field, stream, info) => {
@@ -542,29 +571,36 @@ projectsRouter.post('/projects/:id/upload', async (req, res) => {
         stream.resume();
         return;
       }
-      const { child, done } = userWriteStream(su, target);
-      writing.set(child, target);
-      void done.then(
-        () => writing.delete(child),
-        () => writing.delete(child),
-      );
       let tooBig = false;
       stream.on('limit', () => (tooBig = true));
-      child.stdin!.on('error', () => stream.resume());
-      stream.pipe(child.stdin!);
-      pending.push(
-        done
-          .then(async () => {
-            if (tooBig) {
-              await userRemove(su, target);
-              errors.push(`${info.filename}: larger than ${config.limits.uploadMb} MB`);
-            } else saved.push(relOf(dir, target));
-          })
-          .catch((e: Error) => {
-            errors.push(`${info.filename}: ${e.message}`);
-          }),
-      );
+      waiting.push(async () => {
+        let child: import('node:child_process').ChildProcess | undefined;
+        try {
+          const w = userWriteStream(su, target);
+          w.done.catch(() => {}); // (reported below)
+          child = w.child;
+          writing.set(child, target);
+          child.stdin!.on('error', () => stream.resume());
+          stream.pipe(child.stdin!);
+          await w.done;
+          if (tooBig) {
+            await userRemove(su, target);
+            errors.push(`${info.filename}: larger than ${config.limits.uploadMb} MB`);
+          } else saved.push(relOf(dir, target));
+        } catch (e) {
+          errors.push(`${info.filename}: ${(e as Error).message}`);
+        } finally {
+          if (child) writing.delete(child);
+          stream.resume(); // whatever was not written: the next file comes after it
+        }
+      });
+      if (!held && waiting.length > 200) {
+        held = true;
+        req.unpipe(bb);
+      }
+      writeNext();
     });
+    bb.on('filesLimit', () => errors.push(`Only the first ${UPLOAD_FILES} files were uploaded — upload the rest separately, or as a zip`));
     bb.on('error', (e) => reject(new HttpError(400, (e as Error).message)));
     bb.on('close', () => {
       Promise.all(pending).then(() => resolve(), reject);

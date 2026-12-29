@@ -83,7 +83,7 @@ export function MenuButton() {
 }
 
 export function Shell() {
-  const { user, areas, logout } = useStudio();
+  const { user, areas, logout, meta } = useStudio();
   const [open, setOpen] = useState(false);
   const loc = useLocation();
   useEffect(() => setOpen(false), [loc.pathname]);
@@ -171,7 +171,7 @@ export function Shell() {
           <button className="btn ghost icon" onClick={() => setOpen(true)} aria-label="Menu">
             <Menu size={18} />
           </button>
-          <b>Everything Studio</b>
+          <b>{meta?.appName ?? 'Everything Studio'}</b>
         </div>
         <CliBanner />
         <Outlet />

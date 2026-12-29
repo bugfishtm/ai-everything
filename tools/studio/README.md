@@ -35,6 +35,9 @@ Add `--json` to any command for machine-readable output.
 | `library_get`     | copy an asset into the project                      |
 | `library_add`     | save project files as a new asset                   |
 | `studio_tools`    | list installed Studio tools                         |
+| `packs_list`      | installed packs                                     |
+| `packs_search`    | search instruments, models, materials … in packs    |
+| `pack_show`       | the items of one pack                               |
 | `permission_prompt` | internal — the website's "ask before acting" bridge |
 
 ## Rules

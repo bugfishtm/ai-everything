@@ -42,7 +42,8 @@ export function ProjectPage() {
   const [search, setSearch] = useSearchParams();
   const [initialPrompt] = useState(() => search.get('prompt') ?? undefined);
   const ui = useUi();
-  const { agents } = useStudio();
+  const { agents, meta } = useStudio();
+  const appName = meta?.appName ?? 'Everything Studio';
   const providerName = useProviderName();
 
   const [project, setProject] = useState<Project | null>(null);
@@ -107,13 +108,16 @@ export function ProjectPage() {
         setArea(r.area);
         setTools(r.tools);
         setBusy(r.project.busy);
-        document.title = `${r.project.name} · Everything Studio`;
       })
       .catch((err) => setError(errMsg(err)));
-    return () => {
-      document.title = 'Everything Studio';
-    };
   }, [id]);
+  const projectName = project?.name;
+  useEffect(() => {
+    if (projectName) document.title = `${projectName} · ${appName}`;
+    return () => {
+      document.title = appName;
+    };
+  }, [projectName, appName]);
 
   // songs of the project (the DAW button opens them)
   const songs = useMemo(() => {

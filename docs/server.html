@@ -310,6 +310,7 @@ SITES_BASE_DOMAIN=apps.example.com     # optional: needs the wildcard DNS record
   <li>Open <strong>80</strong> and <strong>443</strong> (TCP) — and your SSH port. Nothing else.</li>
   <li>Docker publishes ports itself, past host firewalls like <code>ufw</code>: what a Compose file publishes on all addresses is reachable. The server file publishes only 80 and 443 that way; 8080 stays on <code>127.0.0.1</code>.</li>
   <li><code>REGISTRATION=closed</code> and an admin account from <code>.env</code>.</li>
+  <li>If your country asks for an impressum and a privacy policy: enter their addresses under <em>Admin → Legal links</em> (or <code>IMPRESSUM_URL</code> and <code>PRIVACY_URL</code>). They are linked at the login and on every page of the Studio.</li>
   <li>A backup that runs: <code>./scripts/backup.sh</code> from cron, copied off the server.</li>
   <li>Updates: <code>docker compose pull &amp;&amp; docker compose up -d</code>. WordPress sites update their security releases themselves; keep their plugins current.</li>
   <li>Know the limits per user (<code>MAX_RUNS_PER_USER</code>, <code>MAX_SERVICES_PER_USER</code>, <code>MAX_SITES_PER_USER</code>, <code>MAX_WORDPRESS_PER_USER</code>) — see <a href="config.html">Configuration</a>.</li>

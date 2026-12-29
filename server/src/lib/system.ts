@@ -268,6 +268,8 @@ export interface RunOptions {
   env?: NodeJS.ProcessEnv;
   input?: string | Buffer;
   timeoutMs?: number;
+  /** at the timeout: end it with SIGTERM first, so it can clean up (git removes its lock files) */
+  gentle?: boolean;
   maxOutput?: number;
 }
 
@@ -288,11 +290,11 @@ function collect(child: ChildProcess, opts: RunOptions): Promise<RunResult> {
       errLen += d.length;
     });
     child.on('error', (e) => {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
       reject(e);
     });
     child.on('close', (code, signal) => {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
       const stdoutBuf = Buffer.concat(out);
       resolve({
         code: code ?? (signal ? 128 : 1),
@@ -302,7 +304,10 @@ function collect(child: ChildProcess, opts: RunOptions): Promise<RunResult> {
       });
     });
     if (opts.timeoutMs) {
-      timer = setTimeout(() => child.kill('SIGKILL'), opts.timeoutMs);
+      timer = setTimeout(() => {
+        child.kill(opts.gentle ? 'SIGTERM' : 'SIGKILL');
+        if (opts.gentle) timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+      }, opts.timeoutMs);
     }
     if (child.stdin) {
       child.stdin.on('error', () => {

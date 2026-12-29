@@ -28,11 +28,18 @@ export interface TwoFactorStatus {
   locked: boolean;
 }
 
+export interface LegalLinks {
+  impressumUrl: string;
+  privacyUrl: string;
+}
+
 export interface Meta {
   appName: string;
   version: string;
   hasUsers: boolean;
   registrationOpen: boolean;
+  /** addresses of the operator's impressum and privacy policy ('' = no link) */
+  legal?: LegalLinks;
   /** no account yet and this browser is not in the server's private network: the setup code is needed */
   setupCode?: boolean;
 }
@@ -290,7 +297,10 @@ export interface TreeNode {
   size?: number;
   mtime?: number;
   children?: TreeNode[];
+  /** the content is loaded when the folder is opened */
   lazy?: boolean;
+  /** entries of a very large folder that are not in `children` */
+  more?: number;
 }
 
 export interface FileContent {

@@ -369,7 +369,8 @@ async function signFile(project: ProjectRow, su: SysUser, root: string, file: st
       if (ext === '.apk') await signApk(dir, input, output, p12, secrets);
       else if (ext === '.aab') await signAab(dir, input, output, p12, secrets);
       else notes.push(...(await signWindows(dir, input, output, p12, secrets, project.name)));
-      if (platform === 'android' && (await signatureOf(dir, output)).sha256 !== key.sha256) throw new HttpError(500, `${rel} was signed, but the signature could not be verified`);
+      const good = platform === 'android' ? (await signatureOf(dir, output)).sha256 === key.sha256 : await windowsSignedWith(dir, output, key.sha256);
+      if (!good) throw new HttpError(500, `${rel} was signed, but the signature could not be verified`);
       if (key.not_after.getTime() < Date.now()) notes.push(`the certificate of “${key.name}” expired on ${key.not_after.toISOString().slice(0, 10)}`);
 
       // the next build may have replaced it in the meantime: never put an older one in its place
@@ -465,6 +466,21 @@ async function signWindows(dir: string, input: string, output: string, p12: stri
   return [tsa ? `without a timestamp (${new URL(tsa).host} did not answer): the signature ends with the certificate` : 'without a timestamp: the signature ends with the certificate'];
 }
 
+/**
+ * A signed Windows file has to fit the hash in its signature, and the signature has to carry the user's
+ * certificate. (Whether Windows trusts who issued it is not asked: a self-signed one is fine here.)
+ */
+async function windowsSignedWith(dir: string, file: string, sha256: string): Promise<boolean> {
+  const { stdout } = await tool(dir, 'osslsigncode', ['verify', '-in', file]);
+  const hash = (which: string) => new RegExp(`^${which} (?:message digest|DigitalSignature)\\s*: *([0-9A-F]+)`, 'im').exec(stdout)?.[1];
+  const current = hash('Current');
+  if (!current || current !== hash('Calculated')) return false;
+  const sig = path.join(dir, 'signature.pem');
+  if ((await tool(dir, 'osslsigncode', ['extract-signature', '-pem', '-in', file, '-out', sig])).code !== 0) return false;
+  const certs = (await tool(dir, 'openssl', ['pkcs7', '-in', sig, '-print_certs'])).stdout.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [];
+  return certs.some((pem) => new crypto.X509Certificate(pem).fingerprint256 === sha256);
+}
+
 // ---------------------------------------------------------------------------
 // After an AI turn: apps in exports/ that nobody signed yet
 // ---------------------------------------------------------------------------
@@ -491,7 +507,7 @@ hooks.onTurnFinished(async (projectId) => {
         else if (n.type === 'file' && AUTO_EXT.test(n.name) && keys.some((k) => k.platform === platformOf(n.name))) files.set(n.path, `${n.size}:${n.mtime}`);
       }
     };
-    walk((await listTree(root, 'exports', 4, 2000).catch(() => null))?.node.children ?? []);
+    walk((await listTree(root, 'exports', { maxDepth: 4, maxEntries: 20_000, perDir: 20_000 }).catch(() => null))?.node.children ?? []);
     const known = seen.get(projectId) ?? new Map<string, string>();
     seen.set(projectId, files);
     const su = await ensureSysUser(project.owner_id);

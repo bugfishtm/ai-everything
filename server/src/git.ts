@@ -4,7 +4,8 @@
  * git always runs as the project owner.
  */
 import type { ChildProcess } from 'node:child_process';
-import { type SysUser, baseUserEnv, runAs, spawnAs } from './lib/system.js';
+import { HttpError } from './lib/http.js';
+import { type RunResult, type SysUser, baseUserEnv, runAs, spawnAs } from './lib/system.js';
 
 function gitEnv(su: SysUser, name: string, email: string): NodeJS.ProcessEnv {
   return baseUserEnv(su, {
@@ -16,9 +17,11 @@ function gitEnv(su: SysUser, name: string, email: string): NodeJS.ProcessEnv {
   });
 }
 
-export async function git(su: SysUser, dir: string, args: string[], author = { name: 'Studio', email: 'studio@localhost' }) {
-  return runAs(su, 'git', ['-C', dir, ...args], { env: gitEnv(su, author.name, author.email), timeoutMs: 120_000 });
+export async function git(su: SysUser, dir: string, args: string[], author = { name: 'Studio', email: 'studio@localhost' }, timeoutMs = 120_000) {
+  return runAs(su, 'git', ['-C', dir, ...args], { env: gitEnv(su, author.name, author.email), timeoutMs, gentle: true });
 }
+/** saving a project with very many (or very large) files takes a while */
+const SAVE_TIMEOUT = 15 * 60_000;
 
 export async function gitInit(su: SysUser, dir: string, author: { name: string; email: string }): Promise<void> {
   await git(su, dir, ['init', '-q', '-b', 'main'], author);
@@ -26,20 +29,53 @@ export async function gitInit(su: SysUser, dir: string, author: { name: string; 
   await git(su, dir, ['commit', '-q', '-m', 'Project created'], author);
 }
 
-/** Commit everything that changed. Returns the new sha or null when nothing changed. */
+const lastLines = (r: RunResult) => r.stderr.trim().split('\n').slice(-2).join(' ').slice(0, 300) || `git ended with code ${r.code}`;
+
+/**
+ * Stages everything. A git process that was killed (container stopped, out of memory) leaves its
+ * lock file behind, and from then on nothing could be saved any more: an old lock is removed.
+ */
+async function stageAll(su: SysUser, dir: string, author: { name: string; email: string }): Promise<void> {
+  // one file that cannot be read must not keep all the others out of the history
+  const add = () => git(su, dir, ['add', '-A', '--ignore-errors'], author, SAVE_TIMEOUT);
+  let r = await add();
+  if (r.code !== 0 && /index\.lock/.test(r.stderr)) {
+    const lock = (await git(su, dir, ['rev-parse', '--path-format=absolute', '--git-path', 'index.lock'], author)).stdout.trim();
+    const old = lock.endsWith('/index.lock') ? await runAs(su, 'find', [lock, '-maxdepth', '0', '-mmin', '+60', '-delete', '-print'], { timeoutMs: 10_000 }) : null;
+    if (!old?.stdout.trim()) throw new HttpError(409, 'Another git process is working in this project — try again in a moment');
+    r = await add();
+  }
+  // (a repository inside the project that has no commit yet cannot be recorded — nothing is wrong with the rest)
+  const problems = r.stderr.split('\n').filter((l) => /^(error|fatal):/.test(l) && !/does not have a commit checked out/.test(l));
+  if (r.code !== 0 && (problems.length || !/does not have a commit checked out/.test(r.stderr))) {
+    console.warn(`[git] ${dir}: some files could not be saved: ${lastLines(r)}`);
+    const staged = await git(su, dir, ['diff', '--cached', '--quiet'], author);
+    if (staged.code !== 1) throw new HttpError(500, `The history could not be saved: ${lastLines(r)}`);
+  }
+}
+
+/**
+ * Commit everything that changed. Returns the new sha, or null when nothing changed (or the project
+ * has no repository). Throws when there are changes that could not be saved.
+ */
 export async function checkpoint(
   su: SysUser,
   dir: string,
   message: string,
   author: { name: string; email: string },
 ): Promise<{ sha: string; files: number } | null> {
-  const status = await git(su, dir, ['status', '--porcelain'], author);
-  if (status.code !== 0) return null; // not a repo (user removed .git?) — skip silently
+  const status = await git(su, dir, ['status', '--porcelain'], author, SAVE_TIMEOUT);
+  if (status.code !== 0) {
+    if (/not a git repository/i.test(status.stderr)) return null; // user removed .git? — skip silently
+    throw new HttpError(500, `The history could not be read: ${lastLines(status)}`);
+  }
   const files = status.stdout.split('\n').filter((l) => l.trim()).length;
   if (!files) return null;
-  await git(su, dir, ['add', '-A'], author);
-  const c = await git(su, dir, ['commit', '-q', '--no-verify', '-m', message], author);
-  if (c.code !== 0) return null;
+  await stageAll(su, dir, author);
+  // changes inside a repository of its own (a cloned project) are listed, but there is nothing to commit here
+  if ((await git(su, dir, ['diff', '--cached', '--quiet'], author)).code === 0) return null;
+  const c = await git(su, dir, ['commit', '-q', '--no-verify', '-m', message], author, SAVE_TIMEOUT);
+  if (c.code !== 0) throw new HttpError(500, `The history could not be saved: ${lastLines(c)}`);
   const sha = (await git(su, dir, ['rev-parse', 'HEAD'], author)).stdout.trim();
   return { sha, files };
 }
@@ -82,7 +118,7 @@ export async function restore(
   // save any uncommitted work first, so nothing is lost
   await checkpoint(su, dir, 'Auto-save before restore', author);
   // reset index + working tree to the target tree (removes files it did not have)
-  const rt = await git(su, dir, ['read-tree', '-u', '--reset', sha], author);
+  const rt = await git(su, dir, ['read-tree', '-u', '--reset', sha], author, SAVE_TIMEOUT);
   if (rt.code !== 0) throw new Error(rt.stderr.trim() || 'restore failed');
   return checkpoint(su, dir, `Restored version ${sha.slice(0, 7)}`, author);
 }

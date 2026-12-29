@@ -39,7 +39,7 @@ Cheap insurance first, then the gaps that let one user hurt everyone, then the d
 | 4 | Admin-enforced 2FA policy (off / admins / everyone, with grace period) | Opt-in protects only those who opt in; admins of a server that runs code should be required to use it | Opt-in TOTP, recovery codes, admin reset, `twoFactor` flag per user | P2 | M |
 | 5 | Step-up re-authentication for admin actions + session idle timeout | A stolen admin cookie stays valid 30 days and can delete users or change roles without any re-check | Password re-check for the account's own 2FA changes; absolute session lifetime (`SESSION_DAYS`) | P2 | M |
 | 6 | One-time invite / set-password links (no e-mail needed) + "must change password at next login" | Admins type passwords for users and must pass them on; admin-chosen passwords are never forced to change | Signed single-use token helpers (used for 2FA tickets) | P2 | M |
-| 7 | GDPR self-service: export all personal data, delete own account; privacy/imprint links on the login page | The operator must deliver and delete a user's data on request (PRIVACY.md); today only per-item exports and admin deletion exist | Project, asset, skill, service-data, release and WordPress-DB exports | P2 | M |
+| 7 | GDPR self-service: export all personal data, delete own account | The operator must deliver and delete a user's data on request (PRIVACY.md); today only per-item exports and admin deletion exist | Project, asset, skill, service-data, release and WordPress-DB exports | P2 | M |
 | 8 | Change e-mail address / username (self-service with password, and by admins) | A typo in the e-mail can never be fixed except by deleting the account | — | P3 | S |
 | 9 | Password policy: reject common/breached passwords, strength meter | `password1` is accepted for an admin of an internet-facing server that executes code | Minimum length 8 | P3 | S |
 | 10 | Single sign-on via OIDC (Authentik, Keycloak, Entra, Google) with group→role mapping | Teams use an identity provider; offboarding there does not lock the Studio account | — | P3 | L |
@@ -58,7 +58,7 @@ Cheap insurance first, then the gaps that let one user hurt everyone, then the d
 | 18 | Git remote sync (push/pull to GitHub/GitLab/Gitea with stored, encrypted credentials) | Code of apps, games and plugins usually also lives on a forge; today only by hand in the shell with unmanaged credentials | git, git-lfs and ssh in the image; a persistent sandbox home | P2 | M |
 | 19 | Continue a chat with another AI (provider hand-over with a recap) | When the Claude limit is reached the only way out is a new chat without the conversation | `recapOf()` already builds a transcript for ACP sessions | P2 | S |
 | 20 | Project import (zip with history or a git URL) and a complete export bundle (chats, releases, settings) | Moving between Studio instances or starting from an existing repo is impossible; the download zip is one-way | Zip download with `.git`; release zips; folder upload | P3 | M |
-| 21 | Chat ergonomics: queue a follow-up while the AI works, edit/retry the last message, fork a chat at a turn | "Also make it blue" cannot be added during a 20-minute run (409); a poor turn cannot be retried | Stop button | P3 | M |
+| 21 | Chat ergonomics: edit/retry the last message, fork a chat at a turn | A poor turn cannot be retried from the same point | Message queue while the AI works, side chat (`/btw`), Stop button | P3 | M |
 
 ## Hosting, operations and limits
 

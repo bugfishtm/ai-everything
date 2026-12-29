@@ -1085,7 +1085,7 @@ def cmd_render(args):
                                   crf=26 if args.draft else 18, progress=lambda i, n: prog.frames(min(i + 1, n), n), **extra)
             prog.frames(info["frames"], info["frames"])
             for w in info.get("warnings") or []:
-                warnings.append(str(w))
+                notes.add(str(w), "render")
             files["mp4"] = str(mp4)
             if args.gif:
                 if "gif" not in extra:            # an older renderer: made from the MP4 afterwards

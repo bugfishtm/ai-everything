@@ -36,8 +36,8 @@ Each area has its own project template, its own instructions for the AI and the 
 | 🧊 3D Models | Props and scenes as .glb, .obj, .stl, .ply | `studio-3d` — scenes as text, a 3D editor |
 | 🎬 Video | Trailers, slideshows, shorts, stick-figure animation as MP4 | `studio-video`, `studio-stickman` |
 | 🎮 JS Games | Browser games, playable at once | HTML5, canvas, WebGL, three.js, Phaser |
-| 📱 Android Apps | Installable APKs | Kotlin, Jetpack Compose, Gradle |
-| 🪟 Windows Software | .exe programs and installers | .NET, C/C++ with mingw-w64, NSIS |
+| 📱 Android Apps | Installable APKs, signed with your own key | Kotlin, Jetpack Compose, Gradle |
+| 🪟 Windows Software | .exe programs and installers, signed with your own certificate | .NET, C/C++ with mingw-w64, NSIS |
 | 🌐 Web Apps | Websites and tools with a live preview | HTML, CSS, JavaScript, Vite |
 | 🧩 WordPress | A running WordPress site, plugins, themes, blocks | PHP, WP-CLI, starters |
 | ✨ Anything Else | Scripts, documents, research | Everything in the image |
@@ -88,7 +88,7 @@ Save what you make as reusable assets, share them with everyone on the Studio, a
 
 ### 🛡️ Made for more than one person
 
-One Linux account per user, sandboxed previews, websites on their own origins, confined PHP for WordPress sites, rate-limited logins, optional two-step sign-in with an authenticator app, limits per user, an admin area — see the [security model](https://bugfishtm.github.io/ai-everything/config.html#security-model).
+One Linux account per user, sandboxed previews, websites on their own origins, confined PHP for WordPress sites, rate-limited logins, optional two-step sign-in with an authenticator app, limits per user, an admin area, links to your impressum and privacy policy on every page — see the [security model](https://bugfishtm.github.io/ai-everything/config.html#security-model).
 
 ---
 
