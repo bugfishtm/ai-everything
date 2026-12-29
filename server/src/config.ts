@@ -31,7 +31,7 @@ const homesDir = str('HOMES_DIR', path.join(dataDir, 'home'));
 
 export const config = {
   appName: str('APP_NAME', 'Everything Studio'),
-  version: '1.7.0',
+  version: '1.8.0',
   port: int('PORT', 8080),
   host: str('HOST', '0.0.0.0'),
   /** Optional public URL (https://studio.example.com). Used for Origin checks behind proxies. */

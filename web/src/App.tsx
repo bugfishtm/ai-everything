@@ -3,11 +3,13 @@ import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { LegalBar } from './components/LegalBar';
 import { Shell } from './components/Shell';
 import { Empty, Spinner } from './components/ui';
+import { AboutPage } from './pages/AboutPage';
 import { AccountPage } from './pages/AccountPage';
 import { AdminPage } from './pages/AdminPage';
 import { AreaPage } from './pages/AreaPage';
 import { ChatPage } from './pages/ChatPage';
 import { Dashboard } from './pages/Dashboard';
+import { DonatePage } from './pages/DonatePage';
 import { LibraryPage } from './pages/LibraryPage';
 import { LoginPage } from './pages/Login';
 import { PacksPage } from './pages/PacksPage';
@@ -74,6 +76,8 @@ export function App() {
           <Route path="skills" element={<SkillsPage />} />
           <Route path="account" element={<AccountPage />} />
           <Route path="admin" element={<AdminPage />} />
+          <Route path="about" element={<AboutPage />} />
+          <Route path="donate" element={<DonatePage />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

@@ -1,4 +1,4 @@
-import { AppWindow, FolderOpen, Globe, GraduationCap, House, Library, LogOut, Menu, MessageCircle, Package, Server, Shield, UserRound } from 'lucide-react';
+import { AppWindow, FolderOpen, Globe, GraduationCap, Heart, House, Info, Library, LogOut, Menu, MessageCircle, Package, Server, Shield, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useStudio } from '../store';
@@ -148,6 +148,15 @@ export function Shell() {
               <Shield size={17} /> Admin
             </NavLink>
           )}
+        </nav>
+        <div className="nav-label">About & Donate</div>
+        <nav className="nav">
+          <NavLink to="/about">
+            <Info size={17} /> About
+          </NavLink>
+          <NavLink to="/donate">
+            <Heart size={17} style={{ color: 'var(--heart)' }} /> Donate
+          </NavLink>
         </nav>
         <div className="sidebar-foot">
           <ClaudePill />

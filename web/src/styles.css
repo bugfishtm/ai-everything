@@ -17,6 +17,7 @@
   --warn: #fbbf24;
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.12);
+  --heart: #f472b6;
   --radius: 10px;
   --radius-sm: 7px;
   --radius-lg: 14px;
@@ -247,6 +248,18 @@ html.kb-open { --legal-h: 0px; }
 .project-card p { color: var(--text-dim); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .section-title { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .section-title h2 { font-size: 16px; }
+
+/* ---------- about / donate ---------- */
+.about-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px; }
+.about-grid.links { grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); }
+.about-card h2 { display: flex; align-items: center; gap: 9px; font-size: 16px; }
+.about-card h2 svg { color: var(--accent); flex: none; }
+.about-card p { margin-top: 10px; color: var(--text-dim); max-width: 110ch; }
+.about-card p.faint { color: var(--text-faint); }
+.area-card.about-link { min-height: 0; }
+.donate-hero { background:
+  radial-gradient(1000px 300px at 10% -40%, rgba(244,114,182,0.24), transparent 60%),
+  radial-gradient(800px 260px at 100% 0%, rgba(167,139,250,0.16), transparent 60%), var(--bg-2); }
 
 /* ---------- workspace ---------- */
 .ws { display: flex; flex-direction: column; height: 100%; height: calc(var(--app-h, 100dvh) - var(--legal-h)); position: relative; top: var(--app-top, 0px); }
